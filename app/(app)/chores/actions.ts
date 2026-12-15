@@ -6,6 +6,7 @@ import { getDb } from "@/db";
 import { chores } from "@/db/schema";
 import { getHouseholdId, getCurrentUserId } from "@/lib/household";
 import { scoreChoreLoad, type Rating0to3 } from "@/lib/chore-load";
+import { resolveDueDate, getSnoozeUntil, type SnoozeChoice } from "@/lib/chore-decay";
 import { CACHE_TAGS, getHouseholdMembers } from "@/lib/queries";
 
 // A chore needs both a seeded household and a household member to own the
@@ -114,12 +115,7 @@ export async function updateChore(id: string, input: UpdateChoreInput) {
 
   let nextDueAt = existing.nextDueAt;
   if (intervalDays !== existing.intervalDays) {
-    if (intervalDays) {
-      const anchor = existing.lastCompletedAt ?? existing.createdAt;
-      nextDueAt = new Date(anchor.getTime() + intervalDays * 86_400_000);
-    } else {
-      nextDueAt = null;
-    }
+    nextDueAt = resolveDueDate({ ...existing, intervalDays });
   }
 
   // The turn override only ever names a current member of this household.
@@ -147,7 +143,7 @@ export async function updateChore(id: string, input: UpdateChoreInput) {
   updateTag(CACHE_TAGS.chores);
 }
 
-/** Completing clears any turn override: it was about this time round. */
+/** Completing clears any snooze and turn override: both were about this time round. */
 export async function completeChore(id: string) {
   const householdId = await getHouseholdId();
   const userId = await getCurrentUserId();
@@ -168,7 +164,37 @@ export async function completeChore(id: string) {
 
   await getDb()
     .update(chores)
-    .set({ lastCompletedAt: now, lastCompletedById: userId, nextDueAt, nextTurnUserId: null })
+    .set({ lastCompletedAt: now, lastCompletedById: userId, nextDueAt, snoozedUntil: null, nextTurnUserId: null })
+    .where(and(eq(chores.id, id), eq(chores.householdId, householdId)));
+
+  updateTag(CACHE_TAGS.chores);
+}
+
+/**
+ * Pushes a chore's due date out ("Snooze 1 day / 3 days / 1 week") or skips this time round
+ * (due again one interval from now).
+ * Neither records a completion or moves the turn.
+ */
+export async function snoozeChore(id: string, choice: SnoozeChoice) {
+  const householdId = await getHouseholdId();
+  if (!householdId) return;
+
+  const [chore] = await getDb()
+    .select()
+    .from(chores)
+    .where(and(eq(chores.id, id), eq(chores.householdId, householdId)))
+    .limit(1);
+  if (!chore) return;
+
+  const safeChoice: SnoozeChoice =
+    choice.kind === "skip" ? choice : { kind: "days", days: clamp(choice.days, 30) || 1 };
+
+  const snoozedUntil = getSnoozeUntil(safeChoice, chore);
+  if (!snoozedUntil) return;
+
+  await getDb()
+    .update(chores)
+    .set({ snoozedUntil, nextDueAt: resolveDueDate({ ...chore, snoozedUntil }) })
     .where(and(eq(chores.id, id), eq(chores.householdId, householdId)));
 
   updateTag(CACHE_TAGS.chores);
