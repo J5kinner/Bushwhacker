@@ -246,3 +246,31 @@ test("groupChoresByUrgency: categorises and sorts chores correctly", () => {
   assert.equal(grouped.oneOff[0].id, "one-off-1");
 });
 
+
+// Turn override.
+
+test("getNextTurn: an override beats alternation and the owner", () => {
+  const members: HouseholdMemberInfo[] = [
+    { id: "a", name: "Olivia" },
+    { id: "b", name: "Jonah" },
+  ];
+  const lastByA = { ownerId: "a", lastCompletedById: "a", nextTurnUserId: "a" };
+  assert.equal(getNextTurn(lastByA, members, "b").memberId, "a");
+
+  const neverDone = { ownerId: "a", lastCompletedById: null, nextTurnUserId: "b" };
+  const turn = getNextTurn(neverDone, members, "b");
+  assert.equal(turn.memberId, "b");
+  assert.equal(turn.label, "Your turn");
+});
+
+test("getNextTurn: an override naming a non-member is ignored", () => {
+  const members: HouseholdMemberInfo[] = [
+    { id: "a", name: "Olivia" },
+    { id: "b", name: "Jonah" },
+  ];
+  const turn = getNextTurn(
+    { ownerId: "a", lastCompletedById: "a", nextTurnUserId: "gone" },
+    members,
+  );
+  assert.equal(turn.memberId, "b");
+});

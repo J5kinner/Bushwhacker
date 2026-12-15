@@ -114,13 +114,18 @@ export interface NextTurnResult {
  * Derives whose turn it is next to complete the chore.
  *
  * For a two-person household:
+ * - An explicit override (`nextTurnUserId`, naming a current member) wins.
  * - If last completed by partner A, next turn is partner B.
  * - If last completed by partner B, next turn is partner A.
  * - If never completed yet, defaults to the chore's thinking owner.
  * - Single-member household gracefully falls back to that lone member.
  */
 export function getNextTurn(
-  chore: { ownerId: string; lastCompletedById: string | null },
+  chore: {
+    ownerId: string;
+    lastCompletedById: string | null;
+    nextTurnUserId?: string | null;
+  },
   members: HouseholdMemberInfo[],
   currentUserId?: string | null,
 ): NextTurnResult {
@@ -135,7 +140,13 @@ export function getNextTurn(
 
   let nextMember: HouseholdMemberInfo;
 
-  if (members.length === 1) {
+  const override = chore.nextTurnUserId
+    ? members.find((m) => m.id === chore.nextTurnUserId)
+    : undefined;
+
+  if (override) {
+    nextMember = override;
+  } else if (members.length === 1) {
     nextMember = members[0];
   } else if (chore.lastCompletedById) {
     const otherMember = members.find((m) => m.id !== chore.lastCompletedById);

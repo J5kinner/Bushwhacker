@@ -60,6 +60,7 @@ function reduce(chores: Chore[], action: Action): Chore[] {
           lastCompletedAt: action.at,
           lastCompletedById: action.completedById,
           nextDueAt,
+          nextTurnUserId: null,
         };
       });
     case "delete":
@@ -164,25 +165,12 @@ export function ChoresList({
         }
       }
 
-      let lastCompletedById = existing.lastCompletedById;
-      let ownerId = existing.ownerId;
-      if (input.nextTurnUserId) {
-        const other = members.find((m) => m.id !== input.nextTurnUserId);
-        if (other) {
-          lastCompletedById = other.id;
-        }
-        if (!existing.lastCompletedAt) {
-          ownerId = input.nextTurnUserId;
-        }
-      }
-
       const updatedChore: Chore = {
         ...existing,
         title: input.title,
         intervalDays,
         nextDueAt,
-        lastCompletedById,
-        ownerId,
+        nextTurnUserId: input.nextTurnUserId ?? existing.nextTurnUserId,
       };
 
       run({ type: "update", chore: updatedChore }, () =>

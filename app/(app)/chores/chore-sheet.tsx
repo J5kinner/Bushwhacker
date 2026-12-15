@@ -123,7 +123,9 @@ export function ChoreSheet({
     const input: AddChoreInput = {
       title: trimmedTitle,
       intervalDays,
-      nextTurnUserId: selectedTurnUserId,
+      // When editing, only an actual change becomes an explicit turn override.
+      nextTurnUserId:
+        isEditing && selectedTurnUserId === initialTurnUserId ? undefined : selectedTurnUserId,
     };
 
     onSave(input, chore?.id);
