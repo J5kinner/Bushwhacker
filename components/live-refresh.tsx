@@ -34,7 +34,7 @@ const POLL_MS = 60_000;
  * browser suspends timers when the app is backgrounded or the screen is locked,
  * and the visibility guard skips any stray tick that fires while hidden.
  */
-export function LiveRefresh() {
+export function LiveRefresh({ queueUserId }: { queueUserId: string | null }) {
   const router = useRouter();
 
   useEffect(() => {
@@ -68,7 +68,7 @@ export function LiveRefresh() {
       clearTimeout(timer);
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [router]);
+  }, [router, queueUserId]);
 
   return null;
 }

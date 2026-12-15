@@ -1,19 +1,26 @@
 "use server";
 
-import { and, eq, max, sql } from "drizzle-orm";
+import { and, eq, inArray, max, sql } from "drizzle-orm";
 import { updateTag } from "next/cache";
 import { getDb } from "@/db";
 import { shoppingItems, shoppingCategories } from "@/db/schema";
 import { getCurrentUserId, getHouseholdId } from "@/lib/household";
 import { extractLink } from "@/lib/links";
 import { CACHE_TAGS } from "@/lib/queries";
+import { isUuid } from "@/lib/shopping-queue";
 
 // Every write below starts by resolving the household. A deployment with no
 // database, or with a database that has no household seeded, has nowhere to put
 // the row: fail closed and return early instead of throwing a 500 at the user —
 // the SetupNotice on the page says which step is missing.
 
+/**
+ * `input.id` is optional and client-generated: the offline queue gives each new
+ * item its id up front so a replayed add is a no-op and later queued changes
+ * can refer to the item before the server has seen it.
+ */
 export async function addShoppingItem(input: {
+  id?: string;
   name: string;
   category?: string | null;
 }) {
@@ -23,13 +30,17 @@ export async function addShoppingItem(input: {
   if (!name) return;
   const householdId = await getHouseholdId();
   if (!householdId) return;
-  await getDb().insert(shoppingItems).values({
-    householdId,
-    name,
-    url,
-    category: input.category?.trim() || null,
-    addedById: await getCurrentUserId(),
-  });
+  await getDb()
+    .insert(shoppingItems)
+    .values({
+      id: isUuid(input.id) ? input.id : undefined,
+      householdId,
+      name,
+      url,
+      category: input.category?.trim() || null,
+      addedById: await getCurrentUserId(),
+    })
+    .onConflictDoNothing({ target: shoppingItems.id });
   updateTag(CACHE_TAGS.shoppingItems);
 }
 
@@ -52,8 +63,15 @@ export async function deleteShoppingItem(id: string) {
   updateTag(CACHE_TAGS.shoppingItems);
 }
 
-/** Remove every checked item for the household in one go, after a shop. */
-export async function clearBoughtItems() {
+/**
+ * Remove the given bought items after a shop. Takes the ids the user saw as
+ * bought rather than "everything checked", so a replay of a queued clear never
+ * deletes something the other person ticked in the meantime; an item unticked
+ * since is also left alone.
+ */
+export async function clearBoughtItems(ids: string[]) {
+  const wanted = ids.filter(isUuid).slice(0, 500);
+  if (wanted.length === 0) return;
   const householdId = await getHouseholdId();
   if (!householdId) return;
   await getDb()
@@ -62,6 +80,7 @@ export async function clearBoughtItems() {
       and(
         eq(shoppingItems.householdId, householdId),
         eq(shoppingItems.checked, true),
+        inArray(shoppingItems.id, wanted),
       ),
     );
   updateTag(CACHE_TAGS.shoppingItems);

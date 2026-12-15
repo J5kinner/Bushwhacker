@@ -1,22 +1,17 @@
 "use client";
 
-import { useEffect, useOptimistic, useRef, useState, useTransition } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Plus, Trash2, ExternalLink } from "lucide-react";
 import type { ShoppingItem } from "@/db/schema";
 import { extractLink, displayDomain } from "@/lib/links";
 import { useKeyboardInset } from "@/lib/use-keyboard-inset";
+import { applyOps, pendingCount, pruneConfirmed, type NewShoppingOp } from "@/lib/shopping-queue";
 import {
-  addShoppingItem,
-  clearBoughtItems,
-  deleteShoppingItem,
-  setShoppingItemChecked,
-} from "./actions";
-
-type Action =
-  | { type: "add"; item: ShoppingItem }
-  | { type: "toggle"; id: string; checked: boolean }
-  | { type: "delete"; id: string }
-  | { type: "clear" };
+  changeShoppingQueue,
+  enqueueShoppingOp,
+  useShoppingQueue,
+} from "@/lib/use-shopping-queue";
+import { SHOPPING_SYNC_ERROR } from "@/components/shopping-sync";
 
 const OTHER = "Other";
 
@@ -48,21 +43,6 @@ function useElementHeight(ref: React.RefObject<HTMLElement | null>): number {
   }, [ref]);
 
   return height;
-}
-
-function reduce(items: ShoppingItem[], action: Action): ShoppingItem[] {
-  switch (action.type) {
-    case "add":
-      return [...items, action.item];
-    case "toggle":
-      return items.map((i) =>
-        i.id === action.id ? { ...i, checked: action.checked } : i,
-      );
-    case "delete":
-      return items.filter((i) => i.id !== action.id);
-    case "clear":
-      return items.filter((i) => !i.checked);
-  }
 }
 
 // Sort key for a category heading: the household's categories come first, in
@@ -104,8 +84,13 @@ export function ShoppingList({
   memberNames: Record<string, string>;
   currentUserId: string | null;
 }) {
-  const [optimistic, dispatch] = useOptimistic(initialItems, reduce);
-  const [, startTransition] = useTransition();
+  // Every change is an op in a queue kept in localStorage, replayed by
+  // <ShoppingSync> in the app layout; the list on screen is the server's items
+  // with that queue applied (see lib/shopping-queue.ts).
+  const ops = useShoppingQueue(currentUserId);
+  const items = useMemo(() => applyOps(initialItems, ops), [initialItems, ops]);
+  const waiting = pendingCount(ops);
+  const stalled = ops.some((o) => o.stalled && o.sent === undefined);
   const [name, setName] = useState("");
   const [category, setCategory] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -115,16 +100,25 @@ export function ShoppingList({
   const barRef = useRef<HTMLDivElement>(null);
   const barHeight = useElementHeight(barRef);
 
-  function run(optimistic: Action, action: () => Promise<void>) {
+  // Forget acknowledged ops once the server's items show them. Writes to
+  // storage only, and only when something is confirmed, so it cannot loop.
+  useEffect(() => {
+    if (currentUserId) changeShoppingQueue(currentUserId, (cur) => pruneConfirmed(cur, initialItems));
+  }, [currentUserId, initialItems, ops]);
+
+  // An op the server kept refusing is dropped by the driver; say so here.
+  useEffect(() => {
+    const onError = (e: Event) =>
+      setError((e as CustomEvent<string>).detail || "Something went wrong.");
+    window.addEventListener(SHOPPING_SYNC_ERROR, onError);
+    return () => window.removeEventListener(SHOPPING_SYNC_ERROR, onError);
+  }, []);
+
+  function enqueue(op: NewShoppingOp) {
+    // Nobody to attribute the change to: the server would refuse it as well.
+    if (!currentUserId) return;
     setError(null);
-    startTransition(async () => {
-      dispatch(optimistic);
-      try {
-        await action();
-      } catch (e) {
-        setError(e instanceof Error ? e.message : "Something went wrong.");
-      }
-    });
+    enqueueShoppingOp(currentUserId, op);
   }
 
   function onAdd(e: React.FormEvent) {
@@ -136,22 +130,20 @@ export function ShoppingList({
     // the optimistic row shows the clean name + chip straight away.
     const { name: cleanName, url } = extractLink(raw);
     if (!cleanName) return;
-    const temp: ShoppingItem = {
-      id: crypto.randomUUID(),
-      householdId: "optimistic",
-      name: cleanName,
-      category: cat,
-      url,
-      quantity: 1,
-      checked: false,
-      addedById: currentUserId,
-      createdAt: new Date(),
-    };
     setName("");
     setCategory("");
-    run({ type: "add", item: temp }, () =>
-      addShoppingItem({ name: raw, category: cat }),
-    );
+    enqueue({
+      type: "add",
+      raw,
+      item: {
+        id: crypto.randomUUID(),
+        name: cleanName,
+        category: cat,
+        url,
+        addedById: currentUserId,
+        createdAt: new Date().toISOString(),
+      },
+    });
   }
 
   // Two-tap clear: the first tap arms a confirm state that disarms itself
@@ -164,14 +156,22 @@ export function ShoppingList({
       return;
     }
     setConfirmClear(false);
-    run({ type: "clear" }, () => clearBoughtItems());
+    enqueue({
+      type: "clear",
+      ids: items.filter((i) => i.checked).map((i) => i.id),
+    });
   }
 
-  const groups = groupByCategory(optimistic, categories);
-  const boughtCount = optimistic.filter((i) => i.checked).length;
+  const groups = groupByCategory(items, categories);
+  const boughtCount = items.filter((i) => i.checked).length;
 
   return (
     <div>
+      {waiting > 0 && stalled && (
+        <p className="mb-3 inline-block rounded-full border border-black/10 px-3 py-1 text-xs text-zinc-500 dark:border-white/15">
+          Offline · {waiting} change{waiting === 1 ? "" : "s"} waiting
+        </p>
+      )}
       {boughtCount > 0 && (
         <div className="mb-3 flex items-center justify-between">
           <span className="text-sm text-zinc-500">
@@ -222,9 +222,7 @@ export function ShoppingList({
                       type="checkbox"
                       checked={item.checked}
                       onChange={(e) =>
-                        run({ type: "toggle", id: item.id, checked: e.target.checked }, () =>
-                          setShoppingItemChecked(item.id, e.target.checked),
-                        )
+                        enqueue({ type: "check", id: item.id, checked: e.target.checked })
                       }
                       className="my-0.5 size-5 shrink-0 accent-current"
                       aria-label={`Mark ${item.name} as bought`}
@@ -259,9 +257,7 @@ export function ShoppingList({
                     </div>
                     <button
                       onClick={() =>
-                        run({ type: "delete", id: item.id }, () =>
-                          deleteShoppingItem(item.id),
-                        )
+                        enqueue({ type: "delete", id: item.id })
                       }
                       className="flex h-6 shrink-0 items-center text-zinc-400 hover:text-red-500"
                       aria-label={`Delete ${item.name}`}
