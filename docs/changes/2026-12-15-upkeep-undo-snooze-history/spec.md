@@ -44,3 +44,36 @@ Pure logic in `lib/chore-decay.ts`, tested in `lib/chore-decay.test.mts`.
 - There is no "clear snooze" button; snoozing again or completing the chore covers it.
 - The "Snoozed until" weekday follows the device's timezone.
   The list uses the existing pattern of falling back to `new Date()` until the device clock is read, so this adds no new hydration mismatch beyond the existing day-count labels.
+
+## History
+
+`completeChore` inserts a `chore_completions` row (household, who, when) and updates the chore's `last_completed_*`, `next_due_at` and cleared snooze and turn in one `db.batch`, so the two cannot disagree.
+It returns `"saved"` or `"failed"`, and validates both ids as UUIDs first.
+The list loads the last five completions when a chore's sheet is opened, tags them with the chore they belong to, and the sheet shows them only for that chore, as "Olivia · Sat 13 Dec".
+There are no totals and no per-person counts.
+History is fetched client-side from an event handler, not during render, so there is no new hydration mismatch.
+
+## Undo
+
+- After a tick, a "Done · Undo" snackbar shows for six seconds above the bottom nav.
+  It disappears and an error shows if the save does not succeed.
+- A second tick on the same chore while its save is pending, or within two seconds of the last, is ignored.
+- The completion id is generated on the phone and passed to the action, so Undo can name it before the server has replied; if tapped early it waits for the save.
+- `undoCompleteChore(choreId, completionId)` is a single SQL statement: a CTE updates the chore back to the previous completion (or to never done) and the delete of the completion only runs if that update matched.
+  The update matches only while the chore still points at that completion, nothing newer exists and the snooze is as it was read.
+  If the partner completed in the meantime, nothing changes and the result is `"changed"`, which the phone reports as "Couldn't undo — it changed."
+  The delete is scoped by completion id, chore and household.
+- `next_due_at` is recomputed from the previous completion (or creation) plus the interval, keeping any snooze that is set.
+- On the phone, undo restores only `last_completed_at`, `last_completed_by_id` and `next_due_at`.
+
+### What undo does not restore
+
+Completing clears `snoozed_until` and `next_turn_user_id`, and undo does not bring them back.
+After an undo the turn goes back to alternation from the previous completer, and the chore is no longer snoozed unless it has been snoozed again since.
+Only one undo is offered at a time: ticking a second chore replaces the snackbar.
+After the six seconds there is no undo.
+
+### Testing note
+
+The undo statement is raw SQL and has only been type-checked, not run against Postgres.
+It needs one manual try on a preview database: tick, undo, and tick-then-partner-ticks-then-undo.

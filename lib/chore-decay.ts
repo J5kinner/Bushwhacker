@@ -31,6 +31,12 @@ const MS_PER_DAY = 86_400_000;
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
+/** "Sat 13 Dec", in the device's own timezone. */
+export function formatShortDate(date: Date | string): string {
+  const d = new Date(date);
+  return `${WEEKDAYS[d.getDay()]} ${d.getDate()} ${MONTHS[d.getMonth()]}`;
+}
+
 /**
  * When a recurring chore is next due: one interval after it was last done (or created), unless a
  * snooze pushes that later.

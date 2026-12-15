@@ -1,6 +1,13 @@
 "use client";
 
-import { useOptimistic, useState, useTransition, useSyncExternalStore } from "react";
+import {
+  useEffect,
+  useOptimistic,
+  useRef,
+  useState,
+  useTransition,
+  useSyncExternalStore,
+} from "react";
 import { Plus, Check, ChevronRight, Sparkles } from "lucide-react";
 import type { Chore } from "@/db/schema";
 import type { HouseholdMember } from "@/lib/queries";
@@ -18,12 +25,15 @@ import {
   addChore,
   completeChore,
   snoozeChore,
+  undoCompleteChore,
+  listRecentCompletions,
   updateChore,
   deleteChore,
   type AddChoreInput,
+  type CompleteChoreStatus,
   type UpdateChoreInput,
 } from "./actions";
-import { ChoreSheet } from "./chore-sheet";
+import { ChoreSheet, type RecentCompletion } from "./chore-sheet";
 
 function subscribeToNothing() {
   return () => {};
@@ -45,7 +55,21 @@ type Action =
   | { type: "update"; chore: Chore }
   | { type: "complete"; id: string; at: Date; completedById: string | null }
   | { type: "snooze"; id: string; until: Date }
+  | { type: "undo"; id: string; before: Chore }
   | { type: "delete"; id: string };
+
+const UNDO_WINDOW_MS = 6000;
+/** A second tick on the same chore inside this window of the first is ignored. */
+const DOUBLE_TAP_MS = 2000;
+
+interface UndoToast {
+  /** The chore as it was before it was marked done. */
+  before: Chore;
+  /** Id the completion row is saved under, made on the phone so undo can name it at once. */
+  completionId: string;
+  /** Settles once the server has saved the completion. */
+  saved: Promise<CompleteChoreStatus>;
+}
 
 function reduce(chores: Chore[], action: Action): Chore[] {
   switch (action.type) {
@@ -76,6 +100,18 @@ function reduce(chores: Chore[], action: Action): Chore[] {
               ...c,
               snoozedUntil: action.until,
               nextDueAt: resolveDueDate({ ...c, snoozedUntil: action.until }),
+            }
+          : c,
+      );
+    case "undo":
+      // Only what the server restores: a snooze or turn override set since stays as it is.
+      return chores.map((c) =>
+        c.id === action.id
+          ? {
+              ...c,
+              lastCompletedAt: action.before.lastCompletedAt,
+              lastCompletedById: action.before.lastCompletedById,
+              nextDueAt: resolveDueDate({ ...c, lastCompletedAt: action.before.lastCompletedAt }),
             }
           : c,
       );
@@ -144,6 +180,24 @@ export function ChoresList({
   const [optimistic, dispatch] = useOptimistic(initialChores, reduce);
   const [, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
+
+  // "Done · Undo" snackbar, shown briefly after a chore is marked done
+  const [toast, setToast] = useState<UndoToast | null>(null);
+
+  useEffect(() => {
+    if (!toast) return;
+    const timer = setTimeout(() => setToast(null), UNDO_WINDOW_MS);
+    return () => clearTimeout(timer);
+  }, [toast]);
+
+  // When each chore was last ticked (Infinity while its save is pending), to ignore double taps
+  const lastTick = useRef(new Map<string, number>());
+
+  // Recent completions for the open chore, tagged with whose they are so another chore never shows them
+  const [history, setHistory] = useState<{
+    choreId: string;
+    rows: RecentCompletion[];
+  } | null>(null);
 
   // Quick tidy filter
   const [quickTidy, setQuickTidy] = useState(false);
@@ -229,10 +283,47 @@ export function ChoresList({
 
   function handleComplete(chore: Chore) {
     const now = new Date();
-    run(
-      { type: "complete", id: chore.id, at: now, completedById: currentUserId },
-      () => completeChore(chore.id),
-    );
+    const last = lastTick.current.get(chore.id);
+    if (last !== undefined && now.getTime() - last < DOUBLE_TAP_MS) return;
+    lastTick.current.set(chore.id, Infinity);
+
+    const completionId = crypto.randomUUID();
+    setError(null);
+    startTransition(async () => {
+      dispatch({ type: "complete", id: chore.id, at: now, completedById: currentUserId });
+      const saved = completeChore(chore.id, completionId);
+      // Offer undo straight away; it waits for the save if tapped before the server has answered.
+      setToast({ before: chore, completionId, saved });
+      try {
+        const status = await saved;
+        if (status !== "saved") {
+          setToast(null);
+          setError("Couldn't mark that done.");
+        }
+      } catch (e) {
+        setToast(null);
+        setError(e instanceof Error ? e.message : "Something went wrong.");
+      } finally {
+        lastTick.current.set(chore.id, new Date().getTime());
+      }
+    });
+  }
+
+  function handleUndo() {
+    if (!toast) return;
+    const { before, completionId, saved } = toast;
+    setToast(null);
+    setError(null);
+    startTransition(async () => {
+      dispatch({ type: "undo", id: before.id, before });
+      try {
+        if ((await saved) !== "saved") return;
+        const status = await undoCompleteChore(before.id, completionId);
+        if (status !== "undone") setError("Couldn't undo — it changed.");
+      } catch (e) {
+        setError(e instanceof Error ? e.message : "Something went wrong.");
+      }
+    });
   }
 
   function handleSnooze(chore: Chore, choice: SnoozeChoice) {
@@ -252,7 +343,13 @@ export function ChoresList({
 
   function openEditSheet(chore: Chore) {
     setEditingChore(chore);
+    setHistory(null);
     setSheetOpen(true);
+    listRecentCompletions(chore.id)
+      .then((rows) => setHistory({ choreId: chore.id, rows }))
+      .catch(() => {
+        // History is a nicety; the sheet works without it.
+      });
   }
 
   const grouped = groupChoresByUrgency(optimistic, activeNow);
@@ -457,7 +554,25 @@ export function ChoresList({
         onSave={handleSave}
         onDelete={handleDelete}
         onSnooze={handleSnooze}
+        recent={history && history.choreId === editingChore?.id ? history.rows : []}
       />
+
+      {toast && (
+        <div
+          role="status"
+          className="fixed inset-x-0 z-30 mx-auto flex w-[calc(100%-2rem)] max-w-md items-center justify-between rounded-xl bg-foreground px-4 py-2 text-sm text-background shadow-lg"
+          style={{ bottom: "calc(5rem + env(safe-area-inset-bottom))" }}
+        >
+          <span>Done</span>
+          <button
+            type="button"
+            onClick={handleUndo}
+            className="-mr-2 min-h-11 rounded-lg px-3 text-sm font-semibold underline underline-offset-2"
+          >
+            Undo
+          </button>
+        </div>
+      )}
     </div>
   );
 }

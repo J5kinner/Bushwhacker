@@ -1,11 +1,12 @@
 import { unstable_cache } from "next/cache";
-import { asc, desc, eq } from "drizzle-orm";
+import { and, asc, desc, eq } from "drizzle-orm";
 import type { Session } from "next-auth";
 import { getDb } from "@/db";
 import {
   shoppingItems,
   shoppingCategories,
   chores,
+  choreCompletions,
   recipes,
   users,
   userLocations,
@@ -140,6 +141,30 @@ export async function getChores() {
   const householdId = await getHouseholdId();
   if (!householdId) return [];
   return fetchChores(householdId);
+}
+
+/**
+ * The last few times a chore was done, newest first.
+ * Not cached: it is read on demand when a chore's sheet opens, and must reflect an undo at once.
+ */
+export async function getRecentCompletions(choreId: string, limit = 5) {
+  const householdId = await getHouseholdId();
+  if (!householdId) return [];
+  return getDb()
+    .select({
+      id: choreCompletions.id,
+      completedAt: choreCompletions.completedAt,
+      completedById: choreCompletions.completedById,
+    })
+    .from(choreCompletions)
+    .where(
+      and(
+        eq(choreCompletions.choreId, choreId),
+        eq(choreCompletions.householdId, householdId),
+      ),
+    )
+    .orderBy(desc(choreCompletions.completedAt))
+    .limit(limit);
 }
 
 export interface HouseholdMember {
