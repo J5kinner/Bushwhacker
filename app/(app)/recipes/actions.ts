@@ -22,10 +22,10 @@ async function addIngredientsToList(householdId: string, ingredients: string[]) 
 }
 
 /**
- * Import a recipe from a pasted recipetineats.com link: save (or refresh) the
+ * Import a recipe from a pasted recipe link: save (or refresh) the
  * recipe and put its ingredients straight onto the shopping list.
  *
- * Expected failures (wrong site, no recipe on the page…) come back as
+ * Expected failures (unreachable link, no recipe on the page…) come back as
  * `{ error }` rather than being thrown, because Next.js masks thrown error
  * messages from Server Actions in production.
  */

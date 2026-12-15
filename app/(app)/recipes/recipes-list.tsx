@@ -85,7 +85,7 @@ export function RecipesList({ initialRecipes }: { initialRecipes: Recipe[] }) {
           inputMode="url"
           value={url}
           onChange={(e) => setUrl(e.target.value)}
-          placeholder="Paste a recipetineats.com link…"
+          placeholder="Paste a recipe link…"
           className="w-full rounded-lg border border-black/10 bg-transparent px-3 py-2 text-base outline-none focus:border-black/30 dark:border-white/15 dark:focus:border-white/40"
           aria-label="Recipe link"
         />
@@ -114,7 +114,7 @@ export function RecipesList({ initialRecipes }: { initialRecipes: Recipe[] }) {
 
       {optimistic.length === 0 ? (
         <p className="mt-10 text-center text-sm text-zinc-500">
-          No saved recipes yet. Paste a link above to import one.
+          No saved recipes yet. Paste a link to a recipe from almost any site above to import it.
         </p>
       ) : (
         <ul className="divide-y divide-black/5 dark:divide-white/10">
