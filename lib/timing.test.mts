@@ -20,8 +20,8 @@ test("measure returns the result untouched", async () => {
 });
 
 test("measure accepts a thenable, not just a real promise", async () => {
-  const thenable = {
-    then: (resolve: (value: string) => void) => resolve("rows"),
+  const thenable: PromiseLike<string> = {
+    then: (onfulfilled) => Promise.resolve("rows").then(onfulfilled),
   };
   const { result } = await measure("read", () => thenable);
   assert.equal(result, "rows");
