@@ -1,8 +1,11 @@
 "use client";
 
 import { useEffect, useState, useTransition } from "react";
+import Link from "next/link";
 import { MapPin, Crosshair } from "lucide-react";
 import type { MemberLocation } from "@/lib/queries";
+import { homeStatus, describeHomeStatus } from "@/lib/home";
+import type { Coordinates } from "@/lib/proximity";
 import { setLocationSharing, recordMyLocation } from "./actions";
 import { LocationMap } from "./location-map";
 import { ProximityMeter } from "./proximity-meter";
@@ -64,7 +67,13 @@ function BatteryGauge({ pct }: { pct: number }) {
 }
 
 /** One member's row: name, freshness, and how precise the fix was. */
-function MemberRow({ member }: { member: MemberLocation }) {
+function MemberRow({
+  member,
+  home,
+}: {
+  member: MemberLocation;
+  home: Coordinates | null;
+}) {
   if (!member.sharing) {
     return (
       <li className="py-3">
@@ -94,7 +103,19 @@ function MemberRow({ member }: { member: MemberLocation }) {
       <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-zinc-500">
         <span className="inline-flex items-center gap-1">
           <MapPin className="size-3.5" aria-hidden />
-          {member.latitude?.toFixed(5)}, {member.longitude?.toFixed(5)}
+          {home && member.latitude !== null && member.longitude !== null ? (
+            describeHomeStatus(
+              homeStatus(
+                { latitude: member.latitude, longitude: member.longitude },
+                member.accuracyM,
+                home,
+              ),
+            )
+          ) : (
+            <Link href="/settings" className="underline">
+              Set home in Settings
+            </Link>
+          )}
         </span>
         {member.accuracyM !== null && (
           <span className="inline-flex items-center gap-1">
@@ -110,9 +131,11 @@ function MemberRow({ member }: { member: MemberLocation }) {
 
 export function LocationView({
   members,
+  home,
   currentUserId,
 }: {
   members: MemberLocation[];
+  home: Coordinates | null;
   currentUserId: string | null;
 }) {
   const me = members.find((m) => m.userId === currentUserId) ?? null;
@@ -196,7 +219,7 @@ export function LocationView({
         <p className="text-sm text-red-600 dark:text-red-400">{error}</p>
       )}
 
-      <LocationMap members={members} />
+      <LocationMap members={members} home={home} />
 
       {members.length === 0 ? (
         <p className="text-sm text-zinc-500">No household members yet.</p>
@@ -204,7 +227,7 @@ export function LocationView({
         <>
           <ul className="divide-y divide-black/5 dark:divide-white/10">
             {members.map((member) => (
-              <MemberRow key={member.userId} member={member} />
+              <MemberRow key={member.userId} member={member} home={home} />
             ))}
           </ul>
           <ProximityMeter members={members} />

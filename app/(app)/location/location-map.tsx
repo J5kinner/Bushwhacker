@@ -7,6 +7,7 @@ import type { Map as LeafletMap, Marker } from "leaflet";
 // `await import()` on a stylesheet is not reliably handled.
 import "leaflet/dist/leaflet.css";
 import type { MemberLocation } from "@/lib/queries";
+import type { Coordinates } from "@/lib/proximity";
 
 /** Members with a position worth drawing. */
 function plottable(members: MemberLocation[]) {
@@ -34,7 +35,13 @@ const PIN_COLOURS = ["#10b981", "#6366f1"] as const;
  * OSM's tile usage policy allows light use like this and requires the
  * attribution rendered below.
  */
-export function LocationMap({ members }: { members: MemberLocation[] }) {
+export function LocationMap({
+  members,
+  home,
+}: {
+  members: MemberLocation[];
+  home: Coordinates | null;
+}) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<LeafletMap | null>(null);
   const markersRef = useRef<Marker[]>([]);
@@ -46,15 +53,17 @@ export function LocationMap({ members }: { members: MemberLocation[] }) {
   // Declared before the draw effect below so it always runs first within a
   // commit, keeping the ref current by the time draw() reads it.
   const membersRef = useRef(members);
+  const homeRef = useRef(home);
   useEffect(() => {
     membersRef.current = members;
-  }, [members]);
+    homeRef.current = home;
+  }, [members, home]);
 
   // A primitive dependency, so the effect re-runs only when a position actually
   // changes.
   const signature = plottable(members)
     .map((m) => `${m.userId}:${m.latitude},${m.longitude}`)
-    .join("|");
+    .join("|") + (home ? `|home:${home.latitude},${home.longitude}` : "");
 
   useEffect(() => {
     let cancelled = false;
@@ -78,7 +87,28 @@ export function LocationMap({ members }: { members: MemberLocation[] }) {
       for (const marker of markersRef.current) marker.remove();
       markersRef.current = [];
 
+      const homePoint = homeRef.current;
+      if (homePoint) {
+        // A house, drawn in CSS like the member pins so there are no assets to lose.
+        const marker = L.marker([homePoint.latitude, homePoint.longitude], {
+          icon: L.divIcon({
+            className: "",
+            html: `<span style="display:flex;align-items:center;justify-content:center;width:22px;height:22px;border-radius:6px;background:#f59e0b;color:#fff;font-size:13px;line-height:1;box-shadow:0 0 0 3px rgba(255,255,255,0.9),0 1px 3px rgba(0,0,0,0.4)" aria-hidden="true">&#8962;</span>`,
+            iconSize: [22, 22],
+            iconAnchor: [11, 11],
+          }),
+          zIndexOffset: -100,
+        })
+          .addTo(map)
+          .bindTooltip("Home", { permanent: true, direction: "bottom" });
+        markersRef.current.push(marker);
+      }
+
       const current = plottable(membersRef.current);
+      if (current.length === 0 && homePoint) {
+        map.setView([homePoint.latitude, homePoint.longitude], 14);
+        return;
+      }
       if (current.length === 0) {
         // Nothing to show: a wide view beats an empty grey square.
         map.setView([-37.8136, 144.9631], 9);
