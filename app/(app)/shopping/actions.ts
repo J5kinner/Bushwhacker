@@ -3,10 +3,11 @@
 import { and, eq, inArray, max, sql } from "drizzle-orm";
 import { updateTag } from "next/cache";
 import { getDb } from "@/db";
-import { shoppingItems, shoppingCategories } from "@/db/schema";
+import { shoppingItems, shoppingItemMemory, shoppingCategories } from "@/db/schema";
 import { getCurrentUserId, getHouseholdId } from "@/lib/household";
 import { extractLink } from "@/lib/links";
 import { CACHE_TAGS } from "@/lib/queries";
+import { nameKey } from "@/lib/shopping-memory";
 import { isUuid } from "@/lib/shopping-queue";
 
 // Every write below starts by resolving the household. A deployment with no
@@ -18,6 +19,10 @@ import { isUuid } from "@/lib/shopping-queue";
  * `input.id` is optional and client-generated: the offline queue gives each new
  * item its id up front so a replayed add is a no-op and later queued changes
  * can refer to the item before the server has seen it.
+ *
+ * Every add teaches the household's item memory (what the name was, its
+ * category, how often it is added), which drives suggestions and the remembered
+ * category. A replay inserts nothing, so it is not counted again.
  */
 export async function addShoppingItem(input: {
   id?: string;
@@ -30,18 +35,37 @@ export async function addShoppingItem(input: {
   if (!name) return;
   const householdId = await getHouseholdId();
   if (!householdId) return;
-  await getDb()
+  const category = input.category?.trim() || null;
+  const db = getDb();
+  const inserted = await db
     .insert(shoppingItems)
     .values({
       id: isUuid(input.id) ? input.id : undefined,
       householdId,
       name,
       url,
-      category: input.category?.trim() || null,
+      category,
       addedById: await getCurrentUserId(),
     })
-    .onConflictDoNothing({ target: shoppingItems.id });
+    .onConflictDoNothing({ target: shoppingItems.id })
+    .returning({ id: shoppingItems.id });
+  if (inserted.length === 0) return;
+
+  await db
+    .insert(shoppingItemMemory)
+    .values({ householdId, nameKey: nameKey(name), name, category })
+    .onConflictDoUpdate({
+      target: [shoppingItemMemory.householdId, shoppingItemMemory.nameKey],
+      set: {
+        name,
+        category,
+        // smallint: stop at its ceiling rather than overflow on the 32,768th add.
+        timesAdded: sql`least(${shoppingItemMemory.timesAdded} + 1, 32767)`,
+        lastAddedAt: new Date(),
+      },
+    });
   updateTag(CACHE_TAGS.shoppingItems);
+  updateTag(CACHE_TAGS.shoppingMemory);
 }
 
 export async function setShoppingItemChecked(id: string, checked: boolean) {

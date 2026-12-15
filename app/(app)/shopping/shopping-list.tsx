@@ -5,6 +5,7 @@ import { Plus, Trash2, ExternalLink } from "lucide-react";
 import type { ShoppingItem } from "@/db/schema";
 import { extractLink, displayDomain } from "@/lib/links";
 import { useKeyboardInset } from "@/lib/use-keyboard-inset";
+import { findRemembered, suggest, type RememberedItem } from "@/lib/shopping-memory";
 import { applyOps, pendingCount, pruneConfirmed, type NewShoppingOp } from "@/lib/shopping-queue";
 import {
   changeShoppingQueue,
@@ -75,11 +76,14 @@ function groupByCategory(items: ShoppingItem[], categories: string[]) {
 export function ShoppingList({
   initialItems,
   categories,
+  memory,
   memberNames,
   currentUserId,
 }: {
   initialItems: ShoppingItem[];
   categories: string[];
+  /** What the household has added before, for suggestions and the remembered category. */
+  memory: RememberedItem[];
   /** Member id to first name, for the "Added by" line. */
   memberNames: Record<string, string>;
   currentUserId: string | null;
@@ -93,6 +97,8 @@ export function ShoppingList({
   const stalled = ops.some((o) => o.stalled && o.sent === undefined);
   const [name, setName] = useState("");
   const [category, setCategory] = useState("");
+  // Once the user picks a category themselves, typing must stop choosing for them.
+  const [categoryPicked, setCategoryPicked] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
   const confirmTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -121,6 +127,23 @@ export function ShoppingList({
     enqueueShoppingOp(currentUserId, op);
   }
 
+  // The remembered category is only a default: one that has since been removed
+  // from Settings is not offered, because the select could not show it.
+  function rememberedCategory(item: RememberedItem | undefined): string {
+    return item?.category && categories.includes(item.category) ? item.category : "";
+  }
+
+  function onNameChange(value: string) {
+    setName(value);
+    if (!categoryPicked) setCategory(rememberedCategory(findRemembered(memory, value)));
+  }
+
+  function onPickSuggestion(item: RememberedItem) {
+    setName(item.name);
+    setCategory(rememberedCategory(item));
+    setCategoryPicked(true);
+  }
+
   function onAdd(e: React.FormEvent) {
     e.preventDefault();
     const raw = name.trim();
@@ -132,6 +155,7 @@ export function ShoppingList({
     if (!cleanName) return;
     setName("");
     setCategory("");
+    setCategoryPicked(false);
     enqueue({
       type: "add",
       raw,
@@ -162,6 +186,7 @@ export function ShoppingList({
     });
   }
 
+  const suggestions = suggest(memory, name);
   const groups = groupByCategory(items, categories);
   const boughtCount = items.filter((i) => i.checked).length;
 
@@ -315,15 +340,35 @@ export function ShoppingList({
         <form onSubmit={onAdd} className="space-y-2">
           <input
             value={name}
-            onChange={(e) => setName(e.target.value)}
+            onChange={(e) => onNameChange(e.target.value)}
             placeholder="Add an item…"
             className="w-full rounded-lg border border-black/10 bg-transparent px-3 py-2 text-base outline-none focus:border-black/30 dark:border-white/15 dark:focus:border-white/40"
             aria-label="Item name"
           />
+          {suggestions.length > 0 && (
+            <ul className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1">
+              {suggestions.map((m) => (
+                <li key={m.key} className="shrink-0">
+                  <button
+                    type="button"
+                    // Keep focus in the name box, so the tap is not lost to the keyboard closing.
+                    onPointerDown={(e) => e.preventDefault()}
+                    onClick={() => onPickSuggestion(m)}
+                    className="rounded-full border border-black/10 px-3 py-1.5 text-sm text-zinc-600 dark:border-white/15 dark:text-zinc-300"
+                  >
+                    {m.name}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
           <div className="flex gap-2">
             <select
               value={category}
-              onChange={(e) => setCategory(e.target.value)}
+              onChange={(e) => {
+                setCategory(e.target.value);
+                setCategoryPicked(true);
+              }}
               className="min-w-0 flex-1 rounded-lg border border-black/10 bg-transparent px-3 py-2 text-base outline-none focus:border-black/30 dark:border-white/15 dark:focus:border-white/40"
               aria-label="Category (optional)"
             >

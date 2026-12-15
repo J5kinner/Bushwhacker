@@ -1,0 +1,55 @@
+/**
+ * What the shopping list has learned: the lookup key for an item name and the
+ * suggestions shown while typing. Pure, so the server (which stores the key)
+ * and the client (which suggests) share exactly one rule.
+ */
+
+/** One remembered item, as the add box needs it. */
+export interface RememberedItem {
+  key: string;
+  name: string;
+  category: string | null;
+  timesAdded: number;
+  /** Milliseconds since the epoch. */
+  lastAddedAt: number;
+}
+
+export const MAX_SUGGESTIONS = 5;
+
+/** The key an item name is remembered and matched under: trimmed, lower-cased. */
+export function nameKey(name: string): string {
+  return name.trim().toLowerCase();
+}
+
+/**
+ * Up to five remembered items whose key contains what has been typed. Items
+ * that start with it come first ("mi" offers milk before oat milk), then the
+ * most added, then the most recent. The exact match is left out: it is already
+ * what is typed, and its category is pre-selected instead.
+ */
+export function suggest(
+  memory: RememberedItem[],
+  typed: string,
+  limit = MAX_SUGGESTIONS,
+): RememberedItem[] {
+  const query = nameKey(typed);
+  if (!query) return [];
+  return memory
+    .filter((m) => m.key.includes(query) && m.key !== query)
+    .sort(
+      (a, b) =>
+        Number(b.key.startsWith(query)) - Number(a.key.startsWith(query)) ||
+        b.timesAdded - a.timesAdded ||
+        b.lastAddedAt - a.lastAddedAt,
+    )
+    .slice(0, limit);
+}
+
+/** The remembered item whose name is exactly what was typed, if any. */
+export function findRemembered(
+  memory: RememberedItem[],
+  typed: string,
+): RememberedItem | undefined {
+  const query = nameKey(typed);
+  return query ? memory.find((m) => m.key === query) : undefined;
+}
