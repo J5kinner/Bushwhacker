@@ -17,19 +17,6 @@ export const HOME_RADIUS_M = 150;
  */
 export const HOME_MAX_ACCURACY_M = 300;
 
-/** True when a stored home pair is a real, usable coordinate. */
-export function isHomeSet(
-  latitude: number | null,
-  longitude: number | null,
-): boolean {
-  return (
-    latitude !== null &&
-    longitude !== null &&
-    Number.isFinite(latitude) &&
-    Number.isFinite(longitude)
-  );
-}
-
 /** Whether a latitude/longitude pair is within the valid ranges. */
 export function isValidCoordinates(latitude: number, longitude: number): boolean {
   return (

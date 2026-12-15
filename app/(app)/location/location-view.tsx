@@ -103,7 +103,14 @@ function MemberRow({
       <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-zinc-500">
         <span className="inline-flex items-center gap-1">
           <MapPin className="size-3.5" aria-hidden />
-          {home && member.latitude !== null && member.longitude !== null ? (
+          {home === null ? (
+            <Link
+              href="/settings"
+              className="inline-flex min-h-11 items-center underline"
+            >
+              Set home in Settings
+            </Link>
+          ) : member.latitude !== null && member.longitude !== null ? (
             describeHomeStatus(
               homeStatus(
                 { latitude: member.latitude, longitude: member.longitude },
@@ -111,11 +118,7 @@ function MemberRow({
                 home,
               ),
             )
-          ) : (
-            <Link href="/settings" className="underline">
-              Set home in Settings
-            </Link>
-          )}
+          ) : null}
         </span>
         {member.accuracyM !== null && (
           <span className="inline-flex items-center gap-1">

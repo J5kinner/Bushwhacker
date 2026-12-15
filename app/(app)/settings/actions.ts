@@ -96,15 +96,21 @@ export async function setHome(
   ]);
   if (!userId || !householdId) return false;
 
-  if (input && !isValidCoordinates(input.latitude, input.longitude)) {
+  if (
+    input !== null &&
+    (typeof input !== "object" ||
+      typeof input.latitude !== "number" ||
+      typeof input.longitude !== "number" ||
+      !isValidCoordinates(input.latitude, input.longitude))
+  ) {
     return false;
   }
 
   await getDb()
     .update(households)
     .set({
-      homeLatitude: input?.latitude ?? null,
-      homeLongitude: input?.longitude ?? null,
+      homeLatitude: input === null ? null : input.latitude,
+      homeLongitude: input === null ? null : input.longitude,
     })
     .where(eq(households.id, householdId));
 

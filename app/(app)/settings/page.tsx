@@ -17,13 +17,13 @@ import { ThemeToggle } from "./theme-toggle";
 export default async function SettingsPage() {
   const [session, categories, home, setupIssue, userId, headerList] =
     await Promise.all([
-    auth(),
-    getShoppingCategories(),
-    getHomeLocation(),
-    getSetupIssue(),
-    getCurrentUserId(),
-    headers(),
-  ]);
+      auth(),
+      getShoppingCategories(),
+      getHomeLocation(),
+      getSetupIssue(),
+      getCurrentUserId(),
+      headers(),
+    ]);
 
   // Read the deployment's own host so the endpoint shown is the one this phone
   // is actually talking to — localhost in development, the preview URL on a

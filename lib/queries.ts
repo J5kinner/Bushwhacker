@@ -220,6 +220,7 @@ export async function getMemberLocations(): Promise<MemberLocation[]> {
 /**
  * The household's pinned home, or null when it has not been set.
  * Both columns are written together, so either being null means unset.
+ * Deliberately uncached: it is one cheap row, and `revalidatePath` in `setHome` keeps it fresh.
  */
 export async function getHomeLocation(): Promise<{
   latitude: number;

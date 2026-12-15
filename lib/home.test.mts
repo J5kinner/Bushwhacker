@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import {
   homeStatus,
   describeHomeStatus,
-  isHomeSet,
   isValidCoordinates,
   HOME_RADIUS_M,
   HOME_MAX_ACCURACY_M,
@@ -65,13 +64,6 @@ test("describeHomeStatus uses one decimal of kilometres from a kilometre", () =>
     describeHomeStatus({ distanceM: 25_040, atHome: false }),
     "25.0 km from home",
   );
-});
-
-test("isHomeSet needs both values", () => {
-  assert.equal(isHomeSet(null, null), false);
-  assert.equal(isHomeSet(-37.8, null), false);
-  assert.equal(isHomeSet(null, 144.9), false);
-  assert.equal(isHomeSet(-37.8, 144.9), true);
 });
 
 test("isValidCoordinates enforces ranges and finiteness", () => {
