@@ -8,12 +8,16 @@ import type { CliBand } from "@/lib/chore-load";
 import {
   calculateChoreDecay,
   getNextTurn,
+  getSnoozeUntil,
   groupChoresByUrgency,
+  resolveDueDate,
   type ChoreUrgency,
+  type SnoozeChoice,
 } from "@/lib/chore-decay";
 import {
   addChore,
   completeChore,
+  snoozeChore,
   updateChore,
   deleteChore,
   type AddChoreInput,
@@ -40,6 +44,7 @@ type Action =
   | { type: "add"; chore: Chore }
   | { type: "update"; chore: Chore }
   | { type: "complete"; id: string; at: Date; completedById: string | null }
+  | { type: "snooze"; id: string; until: Date }
   | { type: "delete"; id: string };
 
 function reduce(chores: Chore[], action: Action): Chore[] {
@@ -60,9 +65,20 @@ function reduce(chores: Chore[], action: Action): Chore[] {
           lastCompletedAt: action.at,
           lastCompletedById: action.completedById,
           nextDueAt,
+          snoozedUntil: null,
           nextTurnUserId: null,
         };
       });
+    case "snooze":
+      return chores.map((c) =>
+        c.id === action.id
+          ? {
+              ...c,
+              snoozedUntil: action.until,
+              nextDueAt: resolveDueDate({ ...c, snoozedUntil: action.until }),
+            }
+          : c,
+      );
     case "delete":
       return chores.filter((c) => c.id !== action.id);
   }
@@ -103,6 +119,11 @@ const URGENCY_STYLES: Record<
     bar: "bg-emerald-500 dark:bg-emerald-400",
     label: "text-zinc-500 dark:text-zinc-400",
     dot: "bg-emerald-500",
+  },
+  snoozed: {
+    bar: "bg-zinc-300 dark:bg-zinc-600",
+    label: "text-zinc-500 dark:text-zinc-400",
+    dot: "bg-zinc-400",
   },
   "one-off": {
     bar: "bg-zinc-400",
@@ -155,15 +176,10 @@ export function ChoresList({
 
       const intervalDays =
         input.intervalDays !== undefined ? input.intervalDays : existing.intervalDays;
-      let nextDueAt = existing.nextDueAt;
-      if (intervalDays !== existing.intervalDays) {
-        if (intervalDays) {
-          const anchor = existing.lastCompletedAt ?? existing.createdAt;
-          nextDueAt = new Date(anchor.getTime() + intervalDays * 86_400_000);
-        } else {
-          nextDueAt = null;
-        }
-      }
+      const nextDueAt =
+        intervalDays !== existing.intervalDays
+          ? resolveDueDate({ ...existing, intervalDays })
+          : existing.nextDueAt;
 
       const updatedChore: Chore = {
         ...existing,
@@ -219,6 +235,12 @@ export function ChoresList({
     );
   }
 
+  function handleSnooze(chore: Chore, choice: SnoozeChoice) {
+    const until = getSnoozeUntil(choice, chore, new Date());
+    if (!until) return;
+    run({ type: "snooze", id: chore.id, until }, () => snoozeChore(chore.id, choice));
+  }
+
   function handleDelete(choreId: string) {
     run({ type: "delete", id: choreId }, () => deleteChore(choreId));
   }
@@ -245,6 +267,7 @@ export function ChoresList({
       ? [
           { key: "due-soon" as const, title: "Due soon", items: grouped.dueSoon },
           { key: "up-to-date" as const, title: "Up to date", items: grouped.upToDate },
+          { key: "snoozed" as const, title: "Snoozed", items: grouped.snoozed },
           { key: "one-off" as const, title: "One-off", items: grouped.oneOff },
         ]
       : []),
@@ -433,6 +456,7 @@ export function ChoresList({
         }}
         onSave={handleSave}
         onDelete={handleDelete}
+        onSnooze={handleSnooze}
       />
     </div>
   );

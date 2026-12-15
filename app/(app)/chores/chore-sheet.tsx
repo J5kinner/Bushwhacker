@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { X, Trash2 } from "lucide-react";
 import type { Chore } from "@/db/schema";
 import type { HouseholdMember } from "@/lib/queries";
-import { getNextTurn } from "@/lib/chore-decay";
+import { getNextTurn, type SnoozeChoice } from "@/lib/chore-decay";
 import { useKeyboardInset } from "@/lib/use-keyboard-inset";
 import type { AddChoreInput, UpdateChoreInput } from "./actions";
 
@@ -27,7 +27,15 @@ export interface ChoreSheetProps {
   onClose: () => void;
   onSave: (input: AddChoreInput | UpdateChoreInput, choreId?: string) => void | Promise<void>;
   onDelete?: (choreId: string) => void | Promise<void>;
+  onSnooze?: (chore: Chore, choice: SnoozeChoice) => void;
 }
+
+const SNOOZE_OPTIONS: { label: string; choice: SnoozeChoice }[] = [
+  { label: "Snooze 1 day", choice: { kind: "days", days: 1 } },
+  { label: "Snooze 3 days", choice: { kind: "days", days: 3 } },
+  { label: "Snooze 1 week", choice: { kind: "days", days: 7 } },
+  { label: "Skip this time", choice: { kind: "skip" } },
+];
 
 export function ChoreSheet({
   chore,
@@ -37,6 +45,7 @@ export function ChoreSheet({
   onClose,
   onSave,
   onDelete,
+  onSnooze,
 }: ChoreSheetProps) {
   const keyboardInset = useKeyboardInset();
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -129,6 +138,12 @@ export function ChoreSheet({
     };
 
     onSave(input, chore?.id);
+    onClose();
+  }
+
+  function handleSnooze(choice: SnoozeChoice) {
+    if (!chore || !onSnooze) return;
+    onSnooze(chore, choice);
     onClose();
   }
 
@@ -299,6 +314,27 @@ export function ChoreSheet({
               </div>
             </div>
           )}
+
+          {/* Snooze / skip: acts straight away, separate from saving the form */}
+          {isEditing && onSnooze && chore?.intervalDays ? (
+            <div>
+              <p className="mb-1.5 text-xs font-medium text-zinc-600 dark:text-zinc-400">
+                Not now?
+              </p>
+              <div className="flex flex-wrap gap-2">
+                {SNOOZE_OPTIONS.map(({ label, choice }) => (
+                  <button
+                    key={label}
+                    type="button"
+                    onClick={() => handleSnooze(choice)}
+                    className="min-h-11 rounded-full border border-black/10 px-3 py-1.5 text-xs font-medium transition-colors hover:border-black/30 dark:border-white/15 dark:hover:border-white/30"
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : null}
 
           {/* Action buttons */}
           <div className="flex items-center justify-between gap-3 pt-3">
