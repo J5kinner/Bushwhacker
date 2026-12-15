@@ -4,7 +4,7 @@ import { and, eq, max, sql } from "drizzle-orm";
 import { updateTag } from "next/cache";
 import { getDb } from "@/db";
 import { shoppingItems, shoppingCategories } from "@/db/schema";
-import { getHouseholdId } from "@/lib/household";
+import { getCurrentUserId, getHouseholdId } from "@/lib/household";
 import { extractLink } from "@/lib/links";
 import { CACHE_TAGS } from "@/lib/queries";
 
@@ -28,22 +28,27 @@ export async function addShoppingItem(input: {
     name,
     url,
     category: input.category?.trim() || null,
+    addedById: await getCurrentUserId(),
   });
   updateTag(CACHE_TAGS.shoppingItems);
 }
 
 export async function setShoppingItemChecked(id: string, checked: boolean) {
-  if (!(await getHouseholdId())) return;
+  const householdId = await getHouseholdId();
+  if (!householdId) return;
   await getDb()
     .update(shoppingItems)
     .set({ checked })
-    .where(eq(shoppingItems.id, id));
+    .where(and(eq(shoppingItems.id, id), eq(shoppingItems.householdId, householdId)));
   updateTag(CACHE_TAGS.shoppingItems);
 }
 
 export async function deleteShoppingItem(id: string) {
-  if (!(await getHouseholdId())) return;
-  await getDb().delete(shoppingItems).where(eq(shoppingItems.id, id));
+  const householdId = await getHouseholdId();
+  if (!householdId) return;
+  await getDb()
+    .delete(shoppingItems)
+    .where(and(eq(shoppingItems.id, id), eq(shoppingItems.householdId, householdId)));
   updateTag(CACHE_TAGS.shoppingItems);
 }
 

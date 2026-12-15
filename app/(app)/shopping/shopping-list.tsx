@@ -95,9 +95,14 @@ function groupByCategory(items: ShoppingItem[], categories: string[]) {
 export function ShoppingList({
   initialItems,
   categories,
+  memberNames,
+  currentUserId,
 }: {
   initialItems: ShoppingItem[];
   categories: string[];
+  /** Member id to first name, for the "Added by" line. */
+  memberNames: Record<string, string>;
+  currentUserId: string | null;
 }) {
   const [optimistic, dispatch] = useOptimistic(initialItems, reduce);
   const [, startTransition] = useTransition();
@@ -139,7 +144,7 @@ export function ShoppingList({
       url,
       quantity: 1,
       checked: false,
-      addedById: null,
+      addedById: currentUserId,
       createdAt: new Date(),
     };
     setName("");
@@ -245,6 +250,11 @@ export function ShoppingList({
                             {displayDomain(item.url)}
                           </span>
                         </a>
+                      )}
+                      {item.addedById && memberNames[item.addedById] && (
+                        <span className="mt-0.5 block text-xs text-zinc-400">
+                          Added by {memberNames[item.addedById]}
+                        </span>
                       )}
                     </div>
                     <button
