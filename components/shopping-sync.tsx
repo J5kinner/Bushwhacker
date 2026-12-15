@@ -6,6 +6,7 @@ import {
   clearBoughtItems,
   deleteShoppingItem,
   setShoppingItemChecked,
+  setShoppingItemQuantity,
 } from "@/app/(app)/shopping/actions";
 import {
   MAX_ATTEMPTS,
@@ -34,7 +35,14 @@ const RETRY_MS = 20_000;
 function sendOp(op: ShoppingOp): Promise<void> {
   switch (op.type) {
     case "add":
-      return addShoppingItem({ id: op.item.id, name: op.raw, category: op.item.category });
+      return addShoppingItem({
+        id: op.item.id,
+        name: op.raw,
+        category: op.item.category,
+        mergeInto: op.mergeInto,
+      });
+    case "quantity":
+      return setShoppingItemQuantity(op.id, op.quantity);
     case "check":
       return setShoppingItemChecked(op.id, op.checked);
     case "delete":

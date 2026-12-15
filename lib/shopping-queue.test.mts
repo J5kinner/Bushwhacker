@@ -5,6 +5,7 @@ import {
   SENT_TTL_MS,
   appendOp,
   applyOps,
+  clampQuantity,
   hasPendingOps,
   isConfirmed,
   isNetworkError,
@@ -176,4 +177,41 @@ test("isUuid", () => {
   assert.equal(isUuid("3f2b8c1e-5a4d-4b6e-9c1a-0d2e3f4a5b6c"), true);
   assert.equal(isUuid("nope"), false);
   assert.equal(isUuid(undefined), false);
+});
+
+test("an add that merges sets the existing item's quantity instead of adding a line", () => {
+  const merge = { ...add("milk-2"), mergeInto: { id: "milk", quantity: 2 } };
+  const out = applyOps([item("milk")], [merge]);
+  assert.equal(out.length, 1);
+  assert.equal(out[0].quantity, 2);
+  // Idempotent: applying it again over the same data gives the same answer.
+  assert.equal(applyOps(out, [merge])[0].quantity, 2);
+});
+
+test("an add that merges into an item that has gone is added as a new line", () => {
+  const merge = { ...add("milk-2"), mergeInto: { id: "gone", quantity: 2 } };
+  assert.equal(applyOps([], [merge]).length, 1);
+});
+
+test("quantity ops set an absolute, clamped value", () => {
+  const set = (quantity: number): ShoppingOp => ({ opId: "q", type: "quantity", id: "a", quantity });
+  assert.equal(applyOps([item("a")], [set(5)])[0].quantity, 5);
+  assert.equal(applyOps([item("a")], [set(500)])[0].quantity, 99);
+  assert.equal(applyOps([item("a")], [set(0)])[0].quantity, 1);
+});
+
+test("a merge or quantity op is confirmed once the item has that quantity", () => {
+  const merge = { ...add("milk-2"), mergeInto: { id: "milk", quantity: 2 } };
+  assert.equal(isConfirmed(merge, [item("milk", { quantity: 2 })]), true);
+  assert.equal(isConfirmed(merge, [item("milk", { quantity: 1 })]), false);
+  const set: ShoppingOp = { opId: "q", type: "quantity", id: "milk", quantity: 3 };
+  assert.equal(isConfirmed(set, [item("milk", { quantity: 3 })]), true);
+  assert.equal(isConfirmed(set, [item("milk", { quantity: 2 })]), false);
+});
+
+test("clampQuantity rounds and bounds", () => {
+  assert.equal(clampQuantity(2.6), 3);
+  assert.equal(clampQuantity(-4), 1);
+  assert.equal(clampQuantity(Number.NaN), 1);
+  assert.equal(clampQuantity(99.4), 99);
 });

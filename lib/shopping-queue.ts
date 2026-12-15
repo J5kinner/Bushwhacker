@@ -43,7 +43,14 @@ type OpBody =
       item: QueuedItem;
       /** The text as typed; the server re-derives the name and link from it. */
       raw: string;
+      /**
+       * Set when the name matched an unchecked item already on the list: the add
+       * becomes "make that item this quantity" rather than a second line. An
+       * absolute quantity, not "plus one", so a replay cannot count twice.
+       */
+      mergeInto?: { id: string; quantity: number };
     }
+  | { type: "quantity"; id: string; quantity: number }
   | { type: "check"; id: string; checked: boolean }
   | { type: "delete"; id: string }
   | { type: "clear"; ids: string[] };
@@ -65,6 +72,14 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function isUuid(value: unknown): value is string {
   return typeof value === "string" && UUID.test(value);
+}
+
+export const MAX_QUANTITY = 99;
+
+/** A whole number from 1 to 99; anything else is pulled into range. */
+export function clampQuantity(value: number): number {
+  if (!Number.isFinite(value)) return 1;
+  return Math.min(MAX_QUANTITY, Math.max(1, Math.round(value)));
 }
 
 export function appendOp(ops: ShoppingOp[], op: ShoppingOp): ShoppingOp[] {
@@ -104,7 +119,15 @@ export function pendingCount(ops: ShoppingOp[]): number {
 export function isConfirmed(op: ShoppingOp, items: ShoppingItem[]): boolean {
   switch (op.type) {
     case "add":
-      return items.some((i) => i.id === op.item.id);
+      return (
+        items.some((i) => i.id === op.item.id) ||
+        (op.mergeInto !== undefined &&
+          items.some(
+            (i) => i.id === op.mergeInto?.id && i.quantity === clampQuantity(op.mergeInto.quantity),
+          ))
+      );
+    case "quantity":
+      return items.some((i) => i.id === op.id && i.quantity === clampQuantity(op.quantity));
     case "check":
       return items.some((i) => i.id === op.id && i.checked === op.checked);
     case "delete":
@@ -133,10 +156,17 @@ export function applyOps(items: ShoppingItem[], ops: ShoppingOp[]): ShoppingItem
   let out = items;
   for (const op of ops) {
     switch (op.type) {
-      case "add":
+      case "add": {
         // Already there means the server has it (a replay, or a refresh that
         // landed first): never show it twice.
         if (out.some((i) => i.id === op.item.id)) break;
+        const { mergeInto } = op;
+        if (mergeInto && out.some((i) => i.id === mergeInto.id)) {
+          out = out.map((i) =>
+            i.id === mergeInto.id ? { ...i, quantity: clampQuantity(mergeInto.quantity) } : i,
+          );
+          break;
+        }
         out = [
           ...out,
           {
@@ -147,6 +177,12 @@ export function applyOps(items: ShoppingItem[], ops: ShoppingOp[]): ShoppingItem
             createdAt: new Date(op.item.createdAt),
           },
         ];
+        break;
+      }
+      case "quantity":
+        out = out.map((i) =>
+          i.id === op.id ? { ...i, quantity: clampQuantity(op.quantity) } : i,
+        );
         break;
       case "check":
         out = out.map((i) => (i.id === op.id ? { ...i, checked: op.checked } : i));
@@ -164,7 +200,7 @@ export function applyOps(items: ShoppingItem[], ops: ShoppingOp[]): ShoppingItem
   return out;
 }
 
-const OP_TYPES = new Set(["add", "check", "delete", "clear"]);
+const OP_TYPES = new Set(["add", "check", "delete", "clear", "quantity"]);
 
 /** Read a stored queue, tolerating a missing, corrupt or hand-edited value. */
 export function parseQueue(json: string | null): ShoppingOp[] {

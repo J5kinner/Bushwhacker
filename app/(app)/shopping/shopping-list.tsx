@@ -1,12 +1,12 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Plus, Trash2, ExternalLink } from "lucide-react";
+import { Minus, Plus, Trash2, ExternalLink } from "lucide-react";
 import type { ShoppingItem } from "@/db/schema";
 import { extractLink, displayDomain } from "@/lib/links";
 import { useKeyboardInset } from "@/lib/use-keyboard-inset";
-import { findRemembered, suggest, type RememberedItem } from "@/lib/shopping-memory";
-import { applyOps, pendingCount, pruneConfirmed, type NewShoppingOp } from "@/lib/shopping-queue";
+import { findOnList, findRemembered, suggest, type RememberedItem } from "@/lib/shopping-memory";
+import { MAX_QUANTITY, applyOps, pendingCount, pruneConfirmed, type NewShoppingOp } from "@/lib/shopping-queue";
 import {
   changeShoppingQueue,
   enqueueShoppingOp,
@@ -99,6 +99,10 @@ export function ShoppingList({
   const [category, setCategory] = useState("");
   // Once the user picks a category themselves, typing must stop choosing for them.
   const [categoryPicked, setCategoryPicked] = useState(false);
+  // The row whose quantity stepper is open.
+  const [stepperId, setStepperId] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const noticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
   const confirmTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -144,6 +148,17 @@ export function ShoppingList({
     setCategoryPicked(true);
   }
 
+  function showNotice(message: string) {
+    if (noticeTimer.current) clearTimeout(noticeTimer.current);
+    setNotice(message);
+    noticeTimer.current = setTimeout(() => setNotice(null), 3000);
+  }
+
+  function setQuantity(item: ShoppingItem, quantity: number) {
+    const next = Math.min(Math.max(quantity, 1), MAX_QUANTITY);
+    if (next !== item.quantity) enqueue({ type: "quantity", id: item.id, quantity: next });
+  }
+
   function onAdd(e: React.FormEvent) {
     e.preventDefault();
     const raw = name.trim();
@@ -153,12 +168,18 @@ export function ShoppingList({
     // the optimistic row shows the clean name + chip straight away.
     const { name: cleanName, url } = extractLink(raw);
     if (!cleanName) return;
+    // The same name already waiting to be bought is one line with a bigger
+    // quantity, not a second line.
+    const onList = findOnList(items, cleanName);
+    const quantity = onList ? Math.min(onList.quantity + 1, MAX_QUANTITY) : 1;
+    if (onList) showNotice(`${onList.name} is already on the list — now ×${quantity}`);
     setName("");
     setCategory("");
     setCategoryPicked(false);
     enqueue({
       type: "add",
       raw,
+      mergeInto: onList ? { id: onList.id, quantity } : undefined,
       item: {
         id: crypto.randomUUID(),
         name: cleanName,
@@ -253,13 +274,54 @@ export function ShoppingList({
                       aria-label={`Mark ${item.name} as bought`}
                     />
                     <div className="min-w-0 flex-1">
-                      <span
-                        className={`block wrap-break-word text-base ${
+                      {/*
+                        Tapping the name (or the ×N badge inside it) opens the
+                        quantity stepper. The name is the only target an item at
+                        quantity 1 has, and it is the largest one on the row.
+                      */}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setStepperId(stepperId === item.id ? null : item.id)
+                        }
+                        aria-expanded={stepperId === item.id}
+                        aria-label={`${item.name}, quantity ${item.quantity}. Change quantity`}
+                        className={`block w-full text-left wrap-break-word text-base ${
                           item.checked ? "text-zinc-400 line-through" : ""
                         }`}
                       >
                         {item.name}
-                      </span>
+                        {item.quantity > 1 && (
+                          <span className="ml-2 inline-block rounded-full bg-black/5 px-2 py-0.5 text-xs font-medium text-zinc-600 dark:bg-white/10 dark:text-zinc-300">
+                            ×{item.quantity}
+                          </span>
+                        )}
+                      </button>
+                      {stepperId === item.id && (
+                        <div className="mt-1 inline-flex items-center rounded-full border border-black/10 dark:border-white/15">
+                          <button
+                            type="button"
+                            onClick={() => setQuantity(item, item.quantity - 1)}
+                            disabled={item.quantity <= 1}
+                            className="flex size-11 items-center justify-center rounded-full disabled:opacity-30"
+                            aria-label={`One fewer ${item.name}`}
+                          >
+                            <Minus className="size-4" aria-hidden />
+                          </button>
+                          <span className="min-w-8 text-center text-sm tabular-nums">
+                            {item.quantity}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setQuantity(item, item.quantity + 1)}
+                            disabled={item.quantity >= MAX_QUANTITY}
+                            className="flex size-11 items-center justify-center rounded-full disabled:opacity-30"
+                            aria-label={`One more ${item.name}`}
+                          >
+                            <Plus className="size-4" aria-hidden />
+                          </button>
+                        </div>
+                      )}
                       {item.url && (
                         <a
                           href={item.url}
@@ -336,6 +398,11 @@ export function ShoppingList({
       >
         {error && (
           <p className="mb-2 text-sm text-red-600 dark:text-red-400">{error}</p>
+        )}
+        {notice && !error && (
+          <p className="mb-2 text-sm text-zinc-500" role="status">
+            {notice}
+          </p>
         )}
         <form onSubmit={onAdd} className="space-y-2">
           <input

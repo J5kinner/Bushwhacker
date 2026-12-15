@@ -8,7 +8,7 @@ import { getCurrentUserId, getHouseholdId } from "@/lib/household";
 import { extractLink } from "@/lib/links";
 import { CACHE_TAGS } from "@/lib/queries";
 import { nameKey } from "@/lib/shopping-memory";
-import { isUuid } from "@/lib/shopping-queue";
+import { MAX_QUANTITY, clampQuantity, isUuid } from "@/lib/shopping-queue";
 
 // Every write below starts by resolving the household. A deployment with no
 // database, or with a database that has no household seeded, has nowhere to put
@@ -20,14 +20,21 @@ import { isUuid } from "@/lib/shopping-queue";
  * item its id up front so a replayed add is a no-op and later queued changes
  * can refer to the item before the server has seen it.
  *
+ * Adding a name already on the list (unchecked) raises that item's quantity
+ * instead of adding a second line. `input.mergeInto` is the client's own view of
+ * that: an absolute quantity for a named item, so a replay cannot count twice.
+ * Without it, or if that item has gone, the match is found by name here and
+ * bumped by one in a single statement.
+ *
  * Every add teaches the household's item memory (what the name was, its
  * category, how often it is added), which drives suggestions and the remembered
- * category. A replay inserts nothing, so it is not counted again.
+ * category. A replay changes nothing, so it is not counted again.
  */
 export async function addShoppingItem(input: {
   id?: string;
   name: string;
   category?: string | null;
+  mergeInto?: { id: string; quantity: number };
 }) {
   // `input.name` is the raw typed text; the server is the source of truth for
   // splitting out any pasted product URL.
@@ -35,8 +42,81 @@ export async function addShoppingItem(input: {
   if (!name) return;
   const householdId = await getHouseholdId();
   if (!householdId) return;
-  const category = input.category?.trim() || null;
   const db = getDb();
+  const key = nameKey(name);
+  const typedCategory = input.category?.trim() || null;
+
+  async function learn(category: string | null) {
+    await db
+      .insert(shoppingItemMemory)
+      .values({ householdId: householdId!, nameKey: key, name, category })
+      .onConflictDoUpdate({
+        target: [shoppingItemMemory.householdId, shoppingItemMemory.nameKey],
+        set: {
+          name,
+          category,
+          // smallint: stop at its ceiling rather than overflow on the 32,768th add.
+          timesAdded: sql`least(${shoppingItemMemory.timesAdded} + 1, 32767)`,
+          lastAddedAt: new Date(),
+        },
+      });
+    updateTag(CACHE_TAGS.shoppingItems);
+    updateTag(CACHE_TAGS.shoppingMemory);
+  }
+
+  const mergeId = input.mergeInto?.id;
+  if (input.mergeInto && isUuid(mergeId)) {
+    const [target] = await db
+      .select({ quantity: shoppingItems.quantity, category: shoppingItems.category })
+      .from(shoppingItems)
+      .where(
+        and(
+          eq(shoppingItems.id, mergeId),
+          eq(shoppingItems.householdId, householdId),
+          eq(shoppingItems.checked, false),
+        ),
+      )
+      .limit(1);
+    if (target) {
+      const quantity = clampQuantity(input.mergeInto.quantity);
+      // Already at that quantity: this is a replay, which must not count again.
+      if (target.quantity === quantity) return;
+      await db
+        .update(shoppingItems)
+        .set({ quantity })
+        .where(and(eq(shoppingItems.id, mergeId), eq(shoppingItems.householdId, householdId)));
+      await learn(typedCategory ?? target.category);
+      return;
+    }
+  }
+
+  const sameName = db
+    .select({ id: shoppingItems.id })
+    .from(shoppingItems)
+    .where(
+      and(
+        eq(shoppingItems.householdId, householdId),
+        eq(shoppingItems.checked, false),
+        sql`lower(trim(${shoppingItems.name})) = ${key}`,
+      ),
+    )
+    .limit(1);
+  const [bumped] = await db
+    .update(shoppingItems)
+    .set({ quantity: sql`least(${shoppingItems.quantity} + 1, ${MAX_QUANTITY})` })
+    .where(
+      and(
+        eq(shoppingItems.householdId, householdId),
+        eq(shoppingItems.checked, false),
+        inArray(shoppingItems.id, sameName),
+      ),
+    )
+    .returning({ category: shoppingItems.category });
+  if (bumped) {
+    await learn(typedCategory ?? bumped.category);
+    return;
+  }
+
   const inserted = await db
     .insert(shoppingItems)
     .values({
@@ -44,28 +124,28 @@ export async function addShoppingItem(input: {
       householdId,
       name,
       url,
-      category,
+      category: typedCategory,
       addedById: await getCurrentUserId(),
     })
     .onConflictDoNothing({ target: shoppingItems.id })
     .returning({ id: shoppingItems.id });
   if (inserted.length === 0) return;
+  await learn(typedCategory);
+}
 
-  await db
-    .insert(shoppingItemMemory)
-    .values({ householdId, nameKey: nameKey(name), name, category })
-    .onConflictDoUpdate({
-      target: [shoppingItemMemory.householdId, shoppingItemMemory.nameKey],
-      set: {
-        name,
-        category,
-        // smallint: stop at its ceiling rather than overflow on the 32,768th add.
-        timesAdded: sql`least(${shoppingItemMemory.timesAdded} + 1, 32767)`,
-        lastAddedAt: new Date(),
-      },
-    });
+/**
+ * Set how many of an item to buy, 1 to 99. An absolute value, so it is safe to
+ * replay; if two of us set it at once the last write wins.
+ */
+export async function setShoppingItemQuantity(id: string, quantity: number) {
+  if (!isUuid(id)) return;
+  const householdId = await getHouseholdId();
+  if (!householdId) return;
+  await getDb()
+    .update(shoppingItems)
+    .set({ quantity: clampQuantity(quantity) })
+    .where(and(eq(shoppingItems.id, id), eq(shoppingItems.householdId, householdId)));
   updateTag(CACHE_TAGS.shoppingItems);
-  updateTag(CACHE_TAGS.shoppingMemory);
 }
 
 export async function setShoppingItemChecked(id: string, checked: boolean) {

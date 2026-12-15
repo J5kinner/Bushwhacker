@@ -1,6 +1,6 @@
 /**
- * What the shopping list has learned: the lookup key for an item name and the
- * suggestions shown while typing. Pure, so the server (which stores the key)
+ * What the shopping list has learned: the lookup key for an item name, the
+ * suggestions shown while typing, and finding the same item already on the list. Pure, so the server (which stores the key)
  * and the client (which suggests) share exactly one rule.
  */
 
@@ -52,4 +52,13 @@ export function findRemembered(
 ): RememberedItem | undefined {
   const query = nameKey(typed);
   return query ? memory.find((m) => m.key === query) : undefined;
+}
+
+/** The unchecked item already on the list under this name, if any. */
+export function findOnList<T extends { name: string; checked: boolean }>(
+  items: T[],
+  name: string,
+): T | undefined {
+  const key = nameKey(name);
+  return key ? items.find((i) => !i.checked && nameKey(i.name) === key) : undefined;
 }

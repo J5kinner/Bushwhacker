@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { findRemembered, nameKey, suggest, type RememberedItem } from "./shopping-memory.ts";
+import { findOnList, findRemembered, nameKey, suggest, type RememberedItem } from "./shopping-memory.ts";
 
 const mem = (name: string, timesAdded: number, lastAddedAt = 0, category: string | null = null): RememberedItem => ({
   key: nameKey(name),
@@ -46,4 +46,14 @@ test("findRemembered needs the whole name", () => {
   const memory = [mem("Milk", 1, 0, "Dairy")];
   assert.equal(findRemembered(memory, " milk ")?.category, "Dairy");
   assert.equal(findRemembered(memory, "mil"), undefined);
+});
+
+test("findOnList only matches unchecked items", () => {
+  const items = [
+    { name: "Milk", checked: true },
+    { name: "milk ", checked: false },
+  ];
+  assert.equal(findOnList(items, "MILK"), items[1]);
+  assert.equal(findOnList([items[0]], "milk"), undefined);
+  assert.equal(findOnList(items, ""), undefined);
 });
