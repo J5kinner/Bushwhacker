@@ -1,22 +1,18 @@
 "use client";
 
-import { useEffect, useOptimistic, useRef, useState, useTransition } from "react";
-import { Plus, Trash2, ExternalLink } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Minus, Plus, Trash2, ExternalLink } from "lucide-react";
 import type { ShoppingItem } from "@/db/schema";
 import { extractLink, displayDomain } from "@/lib/links";
 import { useKeyboardInset } from "@/lib/use-keyboard-inset";
+import { findOnList, findRemembered, suggest, type RememberedItem } from "@/lib/shopping-memory";
+import { MAX_QUANTITY, applyOps, pendingCount, pruneConfirmed, type NewShoppingOp } from "@/lib/shopping-queue";
 import {
-  addShoppingItem,
-  clearBoughtItems,
-  deleteShoppingItem,
-  setShoppingItemChecked,
-} from "./actions";
-
-type Action =
-  | { type: "add"; item: ShoppingItem }
-  | { type: "toggle"; id: string; checked: boolean }
-  | { type: "delete"; id: string }
-  | { type: "clear" };
+  changeShoppingQueue,
+  enqueueShoppingOp,
+  useShoppingQueue,
+} from "@/lib/use-shopping-queue";
+import { SHOPPING_SYNC_ERROR } from "@/components/shopping-sync";
 
 const OTHER = "Other";
 
@@ -50,21 +46,6 @@ function useElementHeight(ref: React.RefObject<HTMLElement | null>): number {
   return height;
 }
 
-function reduce(items: ShoppingItem[], action: Action): ShoppingItem[] {
-  switch (action.type) {
-    case "add":
-      return [...items, action.item];
-    case "toggle":
-      return items.map((i) =>
-        i.id === action.id ? { ...i, checked: action.checked } : i,
-      );
-    case "delete":
-      return items.filter((i) => i.id !== action.id);
-    case "clear":
-      return items.filter((i) => !i.checked);
-  }
-}
-
 // Sort key for a category heading: the household's categories come first, in
 // their configured order; any legacy free-text categories follow; "Other"
 // (uncategorised) always sits last.
@@ -95,14 +76,33 @@ function groupByCategory(items: ShoppingItem[], categories: string[]) {
 export function ShoppingList({
   initialItems,
   categories,
+  memory,
+  memberNames,
+  currentUserId,
 }: {
   initialItems: ShoppingItem[];
   categories: string[];
+  /** What the household has added before, for suggestions and the remembered category. */
+  memory: RememberedItem[];
+  /** Member id to first name, for the "Added by" line. */
+  memberNames: Record<string, string>;
+  currentUserId: string | null;
 }) {
-  const [optimistic, dispatch] = useOptimistic(initialItems, reduce);
-  const [, startTransition] = useTransition();
+  // Every change is an op in a queue kept in localStorage, replayed by
+  // <ShoppingSync> in the app layout; the list on screen is the server's items
+  // with that queue applied (see lib/shopping-queue.ts).
+  const ops = useShoppingQueue(currentUserId);
+  const items = useMemo(() => applyOps(initialItems, ops), [initialItems, ops]);
+  const waiting = pendingCount(ops);
+  const stalled = ops.some((o) => o.stalled && o.sent === undefined);
   const [name, setName] = useState("");
   const [category, setCategory] = useState("");
+  // Once the user picks a category themselves, typing must stop choosing for them.
+  const [categoryPicked, setCategoryPicked] = useState(false);
+  // The row whose quantity stepper is open.
+  const [stepperId, setStepperId] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const noticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
   const confirmTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -110,16 +110,53 @@ export function ShoppingList({
   const barRef = useRef<HTMLDivElement>(null);
   const barHeight = useElementHeight(barRef);
 
-  function run(optimistic: Action, action: () => Promise<void>) {
+  // Forget acknowledged ops once the server's items show them. Writes to
+  // storage only, and only when something is confirmed, so it cannot loop.
+  useEffect(() => {
+    if (currentUserId) changeShoppingQueue(currentUserId, (cur) => pruneConfirmed(cur, initialItems));
+  }, [currentUserId, initialItems, ops]);
+
+  // An op the server kept refusing is dropped by the driver; say so here.
+  useEffect(() => {
+    const onError = (e: Event) =>
+      setError((e as CustomEvent<string>).detail || "Something went wrong.");
+    window.addEventListener(SHOPPING_SYNC_ERROR, onError);
+    return () => window.removeEventListener(SHOPPING_SYNC_ERROR, onError);
+  }, []);
+
+  function enqueue(op: NewShoppingOp) {
+    // Nobody to attribute the change to: the server would refuse it as well.
+    if (!currentUserId) return;
     setError(null);
-    startTransition(async () => {
-      dispatch(optimistic);
-      try {
-        await action();
-      } catch (e) {
-        setError(e instanceof Error ? e.message : "Something went wrong.");
-      }
-    });
+    enqueueShoppingOp(currentUserId, op);
+  }
+
+  // The remembered category is only a default: one that has since been removed
+  // from Settings is not offered, because the select could not show it.
+  function rememberedCategory(item: RememberedItem | undefined): string {
+    return item?.category && categories.includes(item.category) ? item.category : "";
+  }
+
+  function onNameChange(value: string) {
+    setName(value);
+    if (!categoryPicked) setCategory(rememberedCategory(findRemembered(memory, value)));
+  }
+
+  function onPickSuggestion(item: RememberedItem) {
+    setName(item.name);
+    setCategory(rememberedCategory(item));
+    setCategoryPicked(true);
+  }
+
+  function showNotice(message: string) {
+    if (noticeTimer.current) clearTimeout(noticeTimer.current);
+    setNotice(message);
+    noticeTimer.current = setTimeout(() => setNotice(null), 3000);
+  }
+
+  function setQuantity(item: ShoppingItem, quantity: number) {
+    const next = Math.min(Math.max(quantity, 1), MAX_QUANTITY);
+    if (next !== item.quantity) enqueue({ type: "quantity", id: item.id, quantity: next });
   }
 
   function onAdd(e: React.FormEvent) {
@@ -131,22 +168,27 @@ export function ShoppingList({
     // the optimistic row shows the clean name + chip straight away.
     const { name: cleanName, url } = extractLink(raw);
     if (!cleanName) return;
-    const temp: ShoppingItem = {
-      id: crypto.randomUUID(),
-      householdId: "optimistic",
-      name: cleanName,
-      category: cat,
-      url,
-      quantity: 1,
-      checked: false,
-      addedById: null,
-      createdAt: new Date(),
-    };
+    // The same name already waiting to be bought is one line with a bigger
+    // quantity, not a second line.
+    const onList = findOnList(items, cleanName);
+    const quantity = onList ? Math.min(onList.quantity + 1, MAX_QUANTITY) : 1;
+    if (onList) showNotice(`${onList.name} is already on the list — now ×${quantity}`);
     setName("");
     setCategory("");
-    run({ type: "add", item: temp }, () =>
-      addShoppingItem({ name: raw, category: cat }),
-    );
+    setCategoryPicked(false);
+    enqueue({
+      type: "add",
+      raw,
+      mergeInto: onList ? { id: onList.id, quantity } : undefined,
+      item: {
+        id: crypto.randomUUID(),
+        name: cleanName,
+        category: cat,
+        url,
+        addedById: currentUserId,
+        createdAt: new Date().toISOString(),
+      },
+    });
   }
 
   // Two-tap clear: the first tap arms a confirm state that disarms itself
@@ -159,14 +201,23 @@ export function ShoppingList({
       return;
     }
     setConfirmClear(false);
-    run({ type: "clear" }, () => clearBoughtItems());
+    enqueue({
+      type: "clear",
+      ids: items.filter((i) => i.checked).map((i) => i.id),
+    });
   }
 
-  const groups = groupByCategory(optimistic, categories);
-  const boughtCount = optimistic.filter((i) => i.checked).length;
+  const suggestions = suggest(memory, name);
+  const groups = groupByCategory(items, categories);
+  const boughtCount = items.filter((i) => i.checked).length;
 
   return (
     <div>
+      {waiting > 0 && stalled && (
+        <p className="mb-3 inline-block rounded-full border border-black/10 px-3 py-1 text-xs text-zinc-500 dark:border-white/15">
+          Offline · {waiting} change{waiting === 1 ? "" : "s"} waiting
+        </p>
+      )}
       {boughtCount > 0 && (
         <div className="mb-3 flex items-center justify-between">
           <span className="text-sm text-zinc-500">
@@ -217,21 +268,60 @@ export function ShoppingList({
                       type="checkbox"
                       checked={item.checked}
                       onChange={(e) =>
-                        run({ type: "toggle", id: item.id, checked: e.target.checked }, () =>
-                          setShoppingItemChecked(item.id, e.target.checked),
-                        )
+                        enqueue({ type: "check", id: item.id, checked: e.target.checked })
                       }
                       className="my-0.5 size-5 shrink-0 accent-current"
                       aria-label={`Mark ${item.name} as bought`}
                     />
                     <div className="min-w-0 flex-1">
-                      <span
-                        className={`block wrap-break-word text-base ${
+                      {/*
+                        Tapping the name (or the ×N badge inside it) opens the
+                        quantity stepper. The name is the only target an item at
+                        quantity 1 has, and it is the largest one on the row.
+                      */}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setStepperId(stepperId === item.id ? null : item.id)
+                        }
+                        aria-expanded={stepperId === item.id}
+                        aria-label={`${item.name}, quantity ${item.quantity}. Change quantity`}
+                        className={`block w-full text-left wrap-break-word text-base ${
                           item.checked ? "text-zinc-400 line-through" : ""
                         }`}
                       >
                         {item.name}
-                      </span>
+                        {item.quantity > 1 && (
+                          <span className="ml-2 inline-block rounded-full bg-black/5 px-2 py-0.5 text-xs font-medium text-zinc-600 dark:bg-white/10 dark:text-zinc-300">
+                            ×{item.quantity}
+                          </span>
+                        )}
+                      </button>
+                      {stepperId === item.id && (
+                        <div className="mt-1 inline-flex items-center rounded-full border border-black/10 dark:border-white/15">
+                          <button
+                            type="button"
+                            onClick={() => setQuantity(item, item.quantity - 1)}
+                            disabled={item.quantity <= 1}
+                            className="flex size-11 items-center justify-center rounded-full disabled:opacity-30"
+                            aria-label={`One fewer ${item.name}`}
+                          >
+                            <Minus className="size-4" aria-hidden />
+                          </button>
+                          <span className="min-w-8 text-center text-sm tabular-nums">
+                            {item.quantity}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setQuantity(item, item.quantity + 1)}
+                            disabled={item.quantity >= MAX_QUANTITY}
+                            className="flex size-11 items-center justify-center rounded-full disabled:opacity-30"
+                            aria-label={`One more ${item.name}`}
+                          >
+                            <Plus className="size-4" aria-hidden />
+                          </button>
+                        </div>
+                      )}
                       {item.url && (
                         <a
                           href={item.url}
@@ -246,12 +336,15 @@ export function ShoppingList({
                           </span>
                         </a>
                       )}
+                      {item.addedById && memberNames[item.addedById] && (
+                        <span className="mt-0.5 block text-xs text-zinc-400">
+                          Added by {memberNames[item.addedById]}
+                        </span>
+                      )}
                     </div>
                     <button
                       onClick={() =>
-                        run({ type: "delete", id: item.id }, () =>
-                          deleteShoppingItem(item.id),
-                        )
+                        enqueue({ type: "delete", id: item.id })
                       }
                       className="flex h-6 shrink-0 items-center text-zinc-400 hover:text-red-500"
                       aria-label={`Delete ${item.name}`}
@@ -306,18 +399,43 @@ export function ShoppingList({
         {error && (
           <p className="mb-2 text-sm text-red-600 dark:text-red-400">{error}</p>
         )}
+        {notice && !error && (
+          <p className="mb-2 text-sm text-zinc-500" role="status">
+            {notice}
+          </p>
+        )}
         <form onSubmit={onAdd} className="space-y-2">
           <input
             value={name}
-            onChange={(e) => setName(e.target.value)}
+            onChange={(e) => onNameChange(e.target.value)}
             placeholder="Add an item…"
             className="w-full rounded-lg border border-black/10 bg-transparent px-3 py-2 text-base outline-none focus:border-black/30 dark:border-white/15 dark:focus:border-white/40"
             aria-label="Item name"
           />
+          {suggestions.length > 0 && (
+            <ul className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1">
+              {suggestions.map((m) => (
+                <li key={m.key} className="shrink-0">
+                  <button
+                    type="button"
+                    // Keep focus in the name box, so the tap is not lost to the keyboard closing.
+                    onPointerDown={(e) => e.preventDefault()}
+                    onClick={() => onPickSuggestion(m)}
+                    className="rounded-full border border-black/10 px-3 py-1.5 text-sm text-zinc-600 dark:border-white/15 dark:text-zinc-300"
+                  >
+                    {m.name}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
           <div className="flex gap-2">
             <select
               value={category}
-              onChange={(e) => setCategory(e.target.value)}
+              onChange={(e) => {
+                setCategory(e.target.value);
+                setCategoryPicked(true);
+              }}
               className="min-w-0 flex-1 rounded-lg border border-black/10 bg-transparent px-3 py-2 text-base outline-none focus:border-black/30 dark:border-white/15 dark:focus:border-white/40"
               aria-label="Category (optional)"
             >

@@ -5,6 +5,7 @@ import { getDb } from "@/db";
 import {
   shoppingItems,
   shoppingCategories,
+  shoppingItemMemory,
   chores,
   choreCompletions,
   recipes,
@@ -26,12 +27,45 @@ import { isDbConfigured } from "@/db";
 export const CACHE_TAGS = {
   shoppingItems: "shopping-items",
   shoppingCategories: "shopping-categories",
+  shoppingMemory: "shopping-memory",
   chores: "chores",
   recipes: "recipes",
   // Nothing in-app mutates a user row today, so nothing busts this tag yet —
   // it exists for correctness if that ever changes, not because it is needed now.
   users: "users",
 } as const;
+
+// Plenty for suggestions, and bounded so the whole set can ride along with the page.
+const SHOPPING_MEMORY_LIMIT = 300;
+
+const fetchShoppingMemory = unstable_cache(
+  (householdId: string) =>
+    timed("shopping-memory", () =>
+      getDb()
+        .select({
+          nameKey: shoppingItemMemory.nameKey,
+          name: shoppingItemMemory.name,
+          category: shoppingItemMemory.category,
+          timesAdded: shoppingItemMemory.timesAdded,
+          lastAddedAt: shoppingItemMemory.lastAddedAt,
+        })
+        .from(shoppingItemMemory)
+        .where(eq(shoppingItemMemory.householdId, householdId))
+        // Most recent first, so a long-forgotten one-off is what falls off the
+        // end; the client ranks what it gets by count.
+        .orderBy(desc(shoppingItemMemory.lastAddedAt))
+        .limit(SHOPPING_MEMORY_LIMIT),
+    ),
+  ["shopping-memory"],
+  { tags: [CACHE_TAGS.shoppingMemory] },
+);
+
+/** What the household has added before, most recent first. Empty if no DB/household. */
+export async function getShoppingMemory() {
+  const householdId = await getHouseholdId();
+  if (!householdId) return [];
+  return fetchShoppingMemory(householdId);
+}
 
 const fetchShoppingItems = unstable_cache(
   (householdId: string) =>

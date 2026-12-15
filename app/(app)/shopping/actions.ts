@@ -1,21 +1,40 @@
 "use server";
 
-import { and, eq, max, sql } from "drizzle-orm";
+import { and, eq, inArray, max, sql } from "drizzle-orm";
 import { updateTag } from "next/cache";
 import { getDb } from "@/db";
-import { shoppingItems, shoppingCategories } from "@/db/schema";
-import { getHouseholdId } from "@/lib/household";
+import { shoppingItems, shoppingItemMemory, shoppingCategories } from "@/db/schema";
+import { getCurrentUserId, getHouseholdId } from "@/lib/household";
 import { extractLink } from "@/lib/links";
 import { CACHE_TAGS } from "@/lib/queries";
+import { nameKey } from "@/lib/shopping-memory";
+import { MAX_QUANTITY, clampQuantity, isUuid } from "@/lib/shopping-queue";
 
 // Every write below starts by resolving the household. A deployment with no
 // database, or with a database that has no household seeded, has nowhere to put
 // the row: fail closed and return early instead of throwing a 500 at the user —
 // the SetupNotice on the page says which step is missing.
 
+/**
+ * `input.id` is optional and client-generated: the offline queue gives each new
+ * item its id up front so a replayed add is a no-op and later queued changes
+ * can refer to the item before the server has seen it.
+ *
+ * Adding a name already on the list (unchecked) raises that item's quantity
+ * instead of adding a second line. `input.mergeInto` is the client's own view of
+ * that: an absolute quantity for a named item, so a replay cannot count twice.
+ * Without it, or if that item has gone, the match is found by name here and
+ * bumped by one in a single statement.
+ *
+ * Every add teaches the household's item memory (what the name was, its
+ * category, how often it is added), which drives suggestions and the remembered
+ * category. A replay changes nothing, so it is not counted again.
+ */
 export async function addShoppingItem(input: {
+  id?: string;
   name: string;
   category?: string | null;
+  mergeInto?: { id: string; quantity: number };
 }) {
   // `input.name` is the raw typed text; the server is the source of truth for
   // splitting out any pasted product URL.
@@ -23,32 +42,140 @@ export async function addShoppingItem(input: {
   if (!name) return;
   const householdId = await getHouseholdId();
   if (!householdId) return;
-  await getDb().insert(shoppingItems).values({
-    householdId,
-    name,
-    url,
-    category: input.category?.trim() || null,
-  });
+  const db = getDb();
+  const key = nameKey(name);
+  const typedCategory = input.category?.trim() || null;
+
+  async function learn(category: string | null) {
+    await db
+      .insert(shoppingItemMemory)
+      .values({ householdId: householdId!, nameKey: key, name, category })
+      .onConflictDoUpdate({
+        target: [shoppingItemMemory.householdId, shoppingItemMemory.nameKey],
+        set: {
+          name,
+          category,
+          // smallint: stop at its ceiling rather than overflow on the 32,768th add.
+          timesAdded: sql`least(${shoppingItemMemory.timesAdded} + 1, 32767)`,
+          lastAddedAt: new Date(),
+        },
+      });
+    updateTag(CACHE_TAGS.shoppingItems);
+    updateTag(CACHE_TAGS.shoppingMemory);
+  }
+
+  const mergeId = input.mergeInto?.id;
+  if (input.mergeInto && isUuid(mergeId)) {
+    const [target] = await db
+      .select({ quantity: shoppingItems.quantity, category: shoppingItems.category })
+      .from(shoppingItems)
+      .where(
+        and(
+          eq(shoppingItems.id, mergeId),
+          eq(shoppingItems.householdId, householdId),
+          eq(shoppingItems.checked, false),
+        ),
+      )
+      .limit(1);
+    if (target) {
+      const quantity = clampQuantity(input.mergeInto.quantity);
+      // Already at that quantity: this is a replay, which must not count again.
+      if (target.quantity === quantity) return;
+      await db
+        .update(shoppingItems)
+        .set({ quantity })
+        .where(and(eq(shoppingItems.id, mergeId), eq(shoppingItems.householdId, householdId)));
+      await learn(typedCategory ?? target.category);
+      return;
+    }
+  }
+
+  const sameName = db
+    .select({ id: shoppingItems.id })
+    .from(shoppingItems)
+    .where(
+      and(
+        eq(shoppingItems.householdId, householdId),
+        eq(shoppingItems.checked, false),
+        sql`lower(trim(${shoppingItems.name})) = ${key}`,
+      ),
+    )
+    .limit(1);
+  const [bumped] = await db
+    .update(shoppingItems)
+    .set({ quantity: sql`least(${shoppingItems.quantity} + 1, ${MAX_QUANTITY})` })
+    .where(
+      and(
+        eq(shoppingItems.householdId, householdId),
+        eq(shoppingItems.checked, false),
+        inArray(shoppingItems.id, sameName),
+      ),
+    )
+    .returning({ category: shoppingItems.category });
+  if (bumped) {
+    await learn(typedCategory ?? bumped.category);
+    return;
+  }
+
+  const inserted = await db
+    .insert(shoppingItems)
+    .values({
+      id: isUuid(input.id) ? input.id : undefined,
+      householdId,
+      name,
+      url,
+      category: typedCategory,
+      addedById: await getCurrentUserId(),
+    })
+    .onConflictDoNothing({ target: shoppingItems.id })
+    .returning({ id: shoppingItems.id });
+  if (inserted.length === 0) return;
+  await learn(typedCategory);
+}
+
+/**
+ * Set how many of an item to buy, 1 to 99. An absolute value, so it is safe to
+ * replay; if two of us set it at once the last write wins.
+ */
+export async function setShoppingItemQuantity(id: string, quantity: number) {
+  if (!isUuid(id)) return;
+  const householdId = await getHouseholdId();
+  if (!householdId) return;
+  await getDb()
+    .update(shoppingItems)
+    .set({ quantity: clampQuantity(quantity) })
+    .where(and(eq(shoppingItems.id, id), eq(shoppingItems.householdId, householdId)));
   updateTag(CACHE_TAGS.shoppingItems);
 }
 
 export async function setShoppingItemChecked(id: string, checked: boolean) {
-  if (!(await getHouseholdId())) return;
+  const householdId = await getHouseholdId();
+  if (!householdId) return;
   await getDb()
     .update(shoppingItems)
     .set({ checked })
-    .where(eq(shoppingItems.id, id));
+    .where(and(eq(shoppingItems.id, id), eq(shoppingItems.householdId, householdId)));
   updateTag(CACHE_TAGS.shoppingItems);
 }
 
 export async function deleteShoppingItem(id: string) {
-  if (!(await getHouseholdId())) return;
-  await getDb().delete(shoppingItems).where(eq(shoppingItems.id, id));
+  const householdId = await getHouseholdId();
+  if (!householdId) return;
+  await getDb()
+    .delete(shoppingItems)
+    .where(and(eq(shoppingItems.id, id), eq(shoppingItems.householdId, householdId)));
   updateTag(CACHE_TAGS.shoppingItems);
 }
 
-/** Remove every checked item for the household in one go, after a shop. */
-export async function clearBoughtItems() {
+/**
+ * Remove the given bought items after a shop. Takes the ids the user saw as
+ * bought rather than "everything checked", so a replay of a queued clear never
+ * deletes something the other person ticked in the meantime; an item unticked
+ * since is also left alone.
+ */
+export async function clearBoughtItems(ids: string[]) {
+  const wanted = ids.filter(isUuid).slice(0, 500);
+  if (wanted.length === 0) return;
   const householdId = await getHouseholdId();
   if (!householdId) return;
   await getDb()
@@ -57,6 +184,7 @@ export async function clearBoughtItems() {
       and(
         eq(shoppingItems.householdId, householdId),
         eq(shoppingItems.checked, true),
+        inArray(shoppingItems.id, wanted),
       ),
     );
   updateTag(CACHE_TAGS.shoppingItems);
