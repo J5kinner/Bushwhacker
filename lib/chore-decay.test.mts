@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   calculateChoreDecay,
+  formatShortDate,
   getNextTurn,
   getSnoozeUntil,
   groupChoresByUrgency,
@@ -257,6 +258,10 @@ const weekly = (over: Partial<ChoreDecayInput> = {}): ChoreDecayInput => ({
   lastCompletedAt: new Date("2026-12-01T00:00:00Z"), // naturally due 2026-12-08
   createdAt: new Date("2026-11-01T00:00:00Z"),
   ...over,
+});
+
+test("formatShortDate: weekday, day and month", () => {
+  assert.equal(formatShortDate(new Date(2026, 11, 13, 12)), "Sun 13 Dec");
 });
 
 test("resolveDueDate: one interval after the last completion, null for one-off", () => {

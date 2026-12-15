@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { X, Trash2 } from "lucide-react";
 import type { Chore } from "@/db/schema";
 import type { HouseholdMember } from "@/lib/queries";
-import { getNextTurn, type SnoozeChoice } from "@/lib/chore-decay";
+import { formatShortDate, getNextTurn, type SnoozeChoice } from "@/lib/chore-decay";
 import { useKeyboardInset } from "@/lib/use-keyboard-inset";
 import type { AddChoreInput, UpdateChoreInput } from "./actions";
 
@@ -28,6 +28,8 @@ export interface ChoreSheetProps {
   onSave: (input: AddChoreInput | UpdateChoreInput, choreId?: string) => void | Promise<void>;
   onDelete?: (choreId: string) => void | Promise<void>;
   onSnooze?: (chore: Chore, choice: SnoozeChoice) => void;
+  /** The chore's last few completions, newest first; loaded by the list when the sheet opens. */
+  recent?: RecentCompletion[];
 }
 
 const SNOOZE_OPTIONS: { label: string; choice: SnoozeChoice }[] = [
@@ -36,6 +38,12 @@ const SNOOZE_OPTIONS: { label: string; choice: SnoozeChoice }[] = [
   { label: "Snooze 1 week", choice: { kind: "days", days: 7 } },
   { label: "Skip this time", choice: { kind: "skip" } },
 ];
+
+export interface RecentCompletion {
+  id: string;
+  completedAt: Date;
+  completedById: string | null;
+}
 
 export function ChoreSheet({
   chore,
@@ -46,6 +54,7 @@ export function ChoreSheet({
   onSave,
   onDelete,
   onSnooze,
+  recent = [],
 }: ChoreSheetProps) {
   const keyboardInset = useKeyboardInset();
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -335,6 +344,23 @@ export function ChoreSheet({
               </div>
             </div>
           ) : null}
+
+          {/* Recently done: a quiet log, no totals */}
+          {isEditing && recent.length > 0 && (
+            <div>
+              <p className="mb-1 text-xs font-medium text-zinc-600 dark:text-zinc-400">
+                Recently done
+              </p>
+              <ul className="space-y-0.5 text-sm text-zinc-500 dark:text-zinc-400">
+                {recent.map((row) => (
+                  <li key={row.id}>
+                    {members.find((m) => m.id === row.completedById)?.name ?? "Someone"} ·{" "}
+                    {formatShortDate(row.completedAt)}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
 
           {/* Action buttons */}
           <div className="flex items-center justify-between gap-3 pt-3">
