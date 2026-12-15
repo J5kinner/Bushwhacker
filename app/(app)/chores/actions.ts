@@ -1,6 +1,6 @@
 "use server";
 
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { updateTag } from "next/cache";
 import { getDb } from "@/db";
 import { chores } from "@/db/schema";
@@ -37,6 +37,7 @@ export interface UpdateChoreInput {
   invisible?: boolean;
   fragmentation?: number;
   intervalDays?: number | null;
+  /** Omit to leave the turn as it is; a member id sets an explicit "their turn" override. */
   nextTurnUserId?: string | null;
 }
 
@@ -89,7 +90,7 @@ export async function updateChore(id: string, input: UpdateChoreInput) {
   const [existing] = await getDb()
     .select()
     .from(chores)
-    .where(eq(chores.id, id))
+    .where(and(eq(chores.id, id), eq(chores.householdId, householdId)))
     .limit(1);
 
   if (!existing) return;
@@ -121,17 +122,12 @@ export async function updateChore(id: string, input: UpdateChoreInput) {
     }
   }
 
-  let lastCompletedById = existing.lastCompletedById;
-  let ownerId = existing.ownerId;
-
+  // The turn override only ever names a current member of this household.
+  let nextTurnUserId = existing.nextTurnUserId;
   if (input.nextTurnUserId) {
     const members = await getHouseholdMembers();
-    const other = members.find((m) => m.id !== input.nextTurnUserId);
-    if (other) {
-      lastCompletedById = other.id;
-    }
-    if (!existing.lastCompletedAt) {
-      ownerId = input.nextTurnUserId;
+    if (members.some((m) => m.id === input.nextTurnUserId)) {
+      nextTurnUserId = input.nextTurnUserId;
     }
   }
 
@@ -144,14 +140,14 @@ export async function updateChore(id: string, input: UpdateChoreInput) {
       cliBand: band,
       intervalDays,
       nextDueAt,
-      lastCompletedById,
-      ownerId,
+      nextTurnUserId,
     })
-    .where(eq(chores.id, id));
+    .where(and(eq(chores.id, id), eq(chores.householdId, householdId)));
 
   updateTag(CACHE_TAGS.chores);
 }
 
+/** Completing clears any turn override: it was about this time round. */
 export async function completeChore(id: string) {
   const householdId = await getHouseholdId();
   const userId = await getCurrentUserId();
@@ -160,8 +156,9 @@ export async function completeChore(id: string) {
   const [chore] = await getDb()
     .select({ intervalDays: chores.intervalDays })
     .from(chores)
-    .where(eq(chores.id, id))
+    .where(and(eq(chores.id, id), eq(chores.householdId, householdId)))
     .limit(1);
+  if (!chore) return;
 
   const now = new Date();
   const nextDueAt =
@@ -171,14 +168,17 @@ export async function completeChore(id: string) {
 
   await getDb()
     .update(chores)
-    .set({ lastCompletedAt: now, lastCompletedById: userId, nextDueAt })
-    .where(eq(chores.id, id));
+    .set({ lastCompletedAt: now, lastCompletedById: userId, nextDueAt, nextTurnUserId: null })
+    .where(and(eq(chores.id, id), eq(chores.householdId, householdId)));
 
   updateTag(CACHE_TAGS.chores);
 }
 
 export async function deleteChore(id: string) {
-  if (!(await getHouseholdId())) return;
-  await getDb().delete(chores).where(eq(chores.id, id));
+  const householdId = await getHouseholdId();
+  if (!householdId) return;
+  await getDb()
+    .delete(chores)
+    .where(and(eq(chores.id, id), eq(chores.householdId, householdId)));
   updateTag(CACHE_TAGS.chores);
 }
