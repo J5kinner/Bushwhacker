@@ -8,7 +8,7 @@ This is the detail behind the conventions in [AGENTS.md](../AGENTS.md); read tha
 - Design for a phone held in one hand, then scale up — never the reverse.
 - Use Tailwind's mobile-first classes: unprefixed utilities are the phone layout;
   add `sm:`/`md:` only to adapt upward.
-- Primary navigation is a bottom tab bar (Shopping, Recipes, Almanac, Location, Settings) using
+- Primary navigation is a bottom tab bar (Shopping, Recipes, Upkeep, Location, Settings) using
   Lucide icons, sized for a thumb — see [`components/bottom-nav.tsx`](../components/bottom-nav.tsx).
 - Keep tap targets large, contrast high, and interactions single-handed.
 
@@ -26,13 +26,12 @@ This is the detail behind the conventions in [AGENTS.md](../AGENTS.md); read tha
 1. Change the Drizzle schema.
 2. `pnpm drizzle-kit generate` to produce the SQL migration.
 3. **Read the generated migration** before applying it — confirm it does only what you intended.
-4. `pnpm drizzle-kit migrate` to apply.
+4. A human runs `pnpm drizzle-kit migrate` from their own terminal to apply.
 5. Never hand-edit an already-applied migration; add a new one.
 
-Steps 4 and 5 are **enforced, not asked** ([ADR 0014](decisions/0014-deterministic-guardrails.md)):
-a hook denies edits to `db/migrations/*.sql`, and anything that applies migrations pauses for
-explicit human permission because `.env.local` points at the production database.
-`pnpm db:generate` is untouched.
+Steps 4 and 5 are **enforced by hooks**, not left to the agent — see
+[ADR 0014](decisions/0014-deterministic-guardrails.md) and `.claude/hooks/` for exactly what is blocked.
+Step 4 is a human action: run it from your own terminal.
 
 ## Optimistic UI
 

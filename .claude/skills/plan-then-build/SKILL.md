@@ -43,7 +43,7 @@ Skip only for genuinely trivial, single-file edits (a typo, a copy tweak).
    If grilling changes what is actually wanted, update `intent.md` — do not let the plan quietly
    diverge from it.
 5. **Confirm.** Wait for the user's go-ahead on the plan before writing code.
-6. **Branch.** Work on a task-named branch (e.g. `add-shopping-categories`), never on `main`.
+6. **Branch.** Work on a task-named branch (e.g. `feat/shopping-categories`, `fix/…`, `chore/…`), never on `main`.
 7. **Build.** Implement to the plan. Server Actions for mutations; mobile-first Tailwind;
    optimistic UI for the shopping and chore lists (see [practices](../../../docs/practices.md)).
 8. **Verify.** `pnpm run build` (which type-checks), `pnpm run lint`, `pnpm test`, and confirm DB

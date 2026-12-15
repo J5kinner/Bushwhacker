@@ -10,8 +10,7 @@ rules and add only what is specific to that tool.
 
 **Bushwhacker** is the repository for **HomeSync** — a lightweight, highly responsive,
 mobile-first web app that helps a two-person household manage daily life: a shared shopping
-list, recipes, the Almanac (the shared calendar, plus a personal-finance ledger), location
-sharing, and shared chores.
+list, recipes, location sharing, and Upkeep (shared chores).
 It is installed as a Progressive Web App via "Add to Home Screen" and runs on Vercel.
 
 ## Agent persona
@@ -142,7 +141,8 @@ values, and should be calibrated against real data before being treated as autho
 - Lint: `pnpm run lint`
 - Tests: `pnpm test`
 - Generate a migration: `pnpm drizzle-kit generate`
-- Apply migrations: `pnpm drizzle-kit migrate`
+- Apply migrations: `pnpm drizzle-kit migrate` — **human only**, from your own terminal; agents are
+  blocked from running it ([ADR 0014](docs/decisions/0014-deterministic-guardrails.md))
 
 A task is not "done" until `pnpm run build`, `pnpm run lint` and `pnpm test` all pass and its
 database queries succeed — show the command output as proof

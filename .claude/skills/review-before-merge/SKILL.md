@@ -1,33 +1,41 @@
 ---
 name: review-before-merge
 description: Use after the PR description is written and before merging a non-trivial change in HomeSync, to verify the diff, read the evidence, and decide what still needs a human to look at.
+context: fork
+agent: general-purpose
+background: false
+disallowed-tools:
+  - Edit
+  - Write
+  - NotebookEdit
 ---
 
 # Review before merge
 
 ## Overview
 
-The last step of the delivery workflow, and the one `plan-then-build` leaves unfinished:
-**how do you actually review the code the agent wrote before you self-merge?**
-This skill is the personal-scale version of the code review that machines now do most of,
-scaled to two people and one Vercel project.
-
-Run it **after** [`pr-description`](../pr-description/SKILL.md) and **before** you merge.
-It reads the finished diff, not the plan — it is a check on what was *actually* built,
-so run it in a fresh context whenever possible (ideally a subagent that did not write the
-code). Its output is a triaged list of findings plus an explicit answer to
+You are reviewing a HomeSync pull request before a human decides whether to merge it.
+You run as a separate agent: you have **not** seen the conversation that wrote the code, and you
+cannot edit files. Review only — do not fix, commit, push, or merge.
+Your output is a triaged list of findings plus an explicit answer to
 "what still needs a human to read?"
+
+Prior-round findings, if the invoking session passed any: $ARGUMENTS
 
 ## The pass
 
-1. **Re-read the diff in fresh context.** Read the full branch diff (`git diff main...HEAD`)
-   against `intent.md`. Confirm what was built still delivers what the intent asked for —
+0. **Find the change.** `gh pr view --json number,title,body,url` for the current branch
+   (if there is no PR, stop and say so). Read the diff with `gh pr diff` or
+   `git diff origin/main...HEAD`. Find the change's `intent.md` from the PR body's Notes link,
+   or under `docs/changes/`; if there is none, say so and review against the PR Summary.
+
+1. **Read the diff against the intent.** Read the full branch diff against `intent.md`. Confirm what was built still delivers what the intent asked for —
    this is the intent-drift check that nothing else in the chain catches at this stage.
 2. **Security read** (a separate pass, always run, not a spot-check): the HomeSync trust
    boundaries are small and specific, so go straight at them —
    - `auth.ts` and the `ALLOWED_EMAILS` allowlist: did any change widen who can sign in?
    - VAPID / web-push keys, the Neon `DATABASE_URL`, anything that could land in a
-     client-visible path, a URL, a log, or a Vercel Blob object.
+     client-visible path (`NEXT_PUBLIC_*`), a URL, or a log.
    - Any new or changed **Server Action** that accepts user input and mutates the database:
      is the input validated, and is there a path where one household account acts on the
      other's data?
@@ -43,8 +51,10 @@ code). Its output is a triaged list of findings plus an explicit answer to
 3. **Correctness read** — the class of bug, not the instance. For every bug you spot,
    ask whether its *pattern* exists elsewhere in the diff (or the file) and say so, so
    the fix covers every instance rather than one line.
-4. **Read the evidence.** The PR body (from `pr-description`) pastes `build`/`lint`/`test`
-   output and a phone-preview result. Read them. Then, in one sentence, state **what those
+4. **Read the evidence from CI, not the PR body.** Run `gh pr checks`: Build, Lint, Test and
+   Migrations in sync must all pass. Output pasted into the PR body was written by the agent
+   that made the change, so treat it as a claim, not evidence; a failing or pending check is
+   a blocker. Then, in one sentence, state **what those
    checks would not have caught** for this change. If you cannot articulate that, the honest
    output is "this needs a real human review", not a pass.
 5. **Read the RCLI score.** The PR body's Risk & rollback section carries the
@@ -64,7 +74,7 @@ The point of capping rounds is that a second pass mostly re-finds the same thing
 - **Re-review only the new diff** after the first round — the lines that changed in
   response to round one, not the whole PR again.
 - **Never re-post a finding already made.** If a round surfaces only things a prior round
-  already flagged, the diff has converged; say so and move to merge.
+  already flagged, the diff has converged; say so and hand over to the human.
 - **Flag the class, not the instance**, so the fix is one pass, not N.
 
 ## The output
@@ -72,7 +82,7 @@ The point of capping rounds is that a second pass mostly re-finds the same thing
 A short, severity-ranked note — not a wall of text:
 
 1. **Blockers** (anything that must not merge): the security findings above, plus
-   anything that contradicts `intent.md` or the `build`/`lint`/`test` evidence.
+   anything that contradicts `intent.md`, and any CI check that is not passing.
 2. **Warnings** (should fix, or consciously accept with a note in the PR): a pattern bug,
    a missed convention from [practices.md](../../../docs/practices.md), a spot where the
    diff is harder to follow than it needs to be.
