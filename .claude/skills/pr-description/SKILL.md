@@ -28,9 +28,11 @@ Summary in the imperative, lower case, no full stop.
    score, its band (`low` / `medium` / `high`), and the dominant channel(s) from the five-channel
    breakdown, on one line each. Most changes are low; if the plan-time estimate (step 3 of
    `plan-then-build`) and the final number disagree by more than a band, say so here. Also name
-   the undo: most changes revert to a single command (an un-merge, or an undo of the Drizzle
-   migration). A destructive schema change — a `DROP`, `ALTER`, or removed column — must carry a
-   **down** statement in its migration, not just the up; the rollback command here is the proof.
+   the undo: most changes revert with `git revert -m 1 <merge sha>`.
+   A schema change also needs a database undo — Drizzle Kit has no down migrations, so it is a
+   forward migration (revert `db/schema.ts`, `pnpm db:generate`) that a human applies.
+   A destructive change — a `DROP`, a narrowing `ALTER`, a removed column — loses data that no
+   migration brings back: name the Neon point-in-time restore as the way back.
    This section is what the human reads to make the merge call, and what
    [`review-before-merge`](../review-before-merge/SKILL.md) re-checks against the finished diff.
 6. **Notes** — anything a reviewer needs: a link to the change's folder under
@@ -63,7 +65,8 @@ phone. Categories come from the item's `category` column; uncategorised items fa
 ## Risk & rollback
 RCLI: 0.21 → low. Dominant channel: size (ŝ = 0.42), from the backfill script; all others under
 0.25.
-Rollback: un-merge — or `pnpm db:migrate` the paired down migration to drop the column.
+Rollback: `git revert -m 1 <merge sha>`, then a human applies a regenerated migration dropping the
+column (additive change, no data lost).
 
 ## Notes
 Data model change recorded in ADR 0004. No calendar/chores changes in this PR.

@@ -60,3 +60,13 @@ bypasses all of it. This closes the accident case, not the determined one.
 Coverage is deliberately narrow — only the two rules where being wrong is expensive and hard to
 undo. Adding a hook per convention would make the config a second rulebook to maintain, out of step
 with the prose one.
+
+## Amendment — 2026-12-15
+
+`guard-migration-run.py` now **denies** migration commands instead of asking.
+On 2026-09-16 the `ask` version let `pnpm db:migrate` through to production twice without a prompt, because the session's auto permission mode approved the "ask" itself.
+Only `deny` is enforced, so migrations are applied by a human from their own terminal.
+The hook's docstring holds the detail; the Decision section above is kept as the original record.
+
+The hook matches command text, not intent, so a Bash command that merely *mentions* a migration command (an `echo`, a heredoc writing docs) is denied too.
+That false positive is accepted: it fails safe, and the Edit tool is the way round it for docs.

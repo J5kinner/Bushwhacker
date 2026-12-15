@@ -19,6 +19,21 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
 
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # `next build` is the project's only type-check (there is no separate
+      # `typecheck` script), so without this job a type error merges green.
+      - run: pnpm run build
+
   test:
     name: Test
     runs-on: ubuntu-latest

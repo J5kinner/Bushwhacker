@@ -120,3 +120,12 @@ human who has been asked so often they stop reading the score, at which point th
 has the same problem this ADR exists to solve. If that shows up, the fix is to make the
 RCLI score more meaningful (better calibration, per ADR 0002's own note), not to
 remove the gate.
+
+## Amendment — 2026-12-15
+
+**Rollback.** The Decision above asks for a **down** statement in destructive migrations.
+Drizzle Kit has no down migrations, and an agent cannot apply migrations at all ([ADR 0014](0014-deterministic-guardrails.md)), so that requirement could not be met.
+`pr-description` now asks instead for the forward migration that reverses the change (revert `db/schema.ts`, `pnpm db:generate`, a human applies it), and, for dropped data, the Neon point-in-time restore that is the only way back.
+
+**Fresh context.** `review-before-merge` now runs as a forked subagent (`context: fork`) that cannot edit files, so "fresh context" is enforced rather than hoped for.
+It reads `gh pr checks` instead of command output pasted into the PR body by the agent that wrote the change.
