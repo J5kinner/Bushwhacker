@@ -106,6 +106,13 @@
       "when": 1793494064211,
       "tag": "0014_hard_morph",
       "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1797331123854,
+      "tag": "0015_batch_schema_dec_2026",
+      "breakpoints": true
     }
   ]
 }

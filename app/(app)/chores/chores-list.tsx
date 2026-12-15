@@ -212,6 +212,8 @@ export function ChoresList({
         lastCompletedAt: null,
         lastCompletedById: null,
         nextDueAt: intervalDays ? new Date() : null,
+        snoozedUntil: null,
+        nextTurnUserId: null,
         createdAt: new Date(),
       };
 

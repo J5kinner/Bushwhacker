@@ -137,6 +137,7 @@ export function ShoppingList({
       name: cleanName,
       category: cat,
       url,
+      quantity: 1,
       checked: false,
       addedById: null,
       createdAt: new Date(),

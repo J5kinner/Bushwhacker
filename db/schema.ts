@@ -27,6 +27,13 @@ export const households = pgTable("households", {
    * instant regardless of daylight-saving transitions.
    */
   timezone: text("timezone").notNull().default("Australia/Sydney"),
+  /**
+   * The household's home, pinned in Settings, so Location can say "At home" or how far away a
+   * member is instead of showing raw coordinates.
+   * Both null until it is set; they are always written together.
+   */
+  homeLatitude: doublePrecision("home_latitude"),
+  homeLongitude: doublePrecision("home_longitude"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
 
@@ -55,14 +62,6 @@ export const users = pgTable("users", {
   /** Whether this member sees the app in its dark colour scheme. */
   darkMode: boolean("dark_mode").notNull().default(false),
 
-  /**
-   * The last time this member viewed the activity feed, stamped as the max
-   * `created_at` of the rows they actually saw rendered — so a row that arrives
-   * between the client's fetch and the tap stays unseen.
-   * Null means the feed has never been opened.
-   */
-  activitySeenAt: timestamp("activity_seen_at"),
-
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
 
@@ -76,10 +75,39 @@ export const shoppingItems = pgTable("shopping_items", {
   category: text("category"),
   // The product link for this item, if one was pasted. Always http(s); null when none.
   url: text("url"),
+  // How many to buy. Adding an item that is already on the list bumps this instead of
+  // duplicating the line.
+  quantity: smallint("quantity").notNull().default(1),
   checked: boolean("checked").notNull().default(false),
   addedById: uuid("added_by_id").references(() => users.id),
   createdAt: timestamp("created_at").defaultNow().notNull(),
-});
+}, (t) => [check("shopping_items_quantity_range", sql`${t.quantity} between 1 and 99`)]);
+
+/**
+ * What the household has bought before, so the list can learn.
+ * Shopping items are deleted when bought items are cleared, so this is the only place an item's
+ * name and category outlive the list: it drives the category the add form pre-selects and the
+ * suggestions shown while typing.
+ * One row per household per item, keyed by the lower-cased, trimmed name.
+ */
+export const shoppingItemMemory = pgTable(
+  "shopping_item_memory",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    householdId: uuid("household_id")
+      .notNull()
+      .references(() => households.id),
+    // Lower-cased, trimmed name: the lookup key.
+    nameKey: text("name_key").notNull(),
+    // The name as it was last typed, for display in suggestions.
+    name: text("name").notNull(),
+    // The category it was last filed under; null when it was left as "Other".
+    category: text("category"),
+    timesAdded: smallint("times_added").notNull().default(1),
+    lastAddedAt: timestamp("last_added_at").defaultNow().notNull(),
+  },
+  (t) => [unique("shopping_item_memory_household_name").on(t.householdId, t.nameKey)],
+);
 
 /**
  * The shopping-list categories a household can pick from, managed in Settings.
@@ -167,6 +195,18 @@ export const chores = pgTable(
     lastCompletedById: uuid("last_completed_by_id").references(() => users.id),
     nextDueAt: timestamp("next_due_at"),
 
+    /**
+     * When set and in the future, the chore is snoozed: it is not due before this instant, and
+     * once it passes the chore decays from here rather than from its last completion.
+     * Cleared when the chore is completed.
+     */
+    snoozedUntil: timestamp("snoozed_until"),
+    /**
+     * An explicit "it's X's turn next" that overrides plain alternation.
+     * Null means alternate from whoever did it last. Cleared when the chore is completed.
+     */
+    nextTurnUserId: uuid("next_turn_user_id").references(() => users.id),
+
     createdAt: timestamp("created_at").defaultNow().notNull(),
   },
   (t) => [
@@ -177,6 +217,29 @@ export const chores = pgTable(
     check("chores_fragmentation_range", sql`${t.fragmentation} between 0 and 2`),
     check("chores_cli_score_range", sql`${t.cliScore} between 0 and 100`),
   ],
+);
+
+/**
+ * Every time a chore was done, and by whom.
+ * `chores.last_completed_at` / `last_completed_by_id` remain the fast path for the list; this
+ * table is the history behind them, which is what makes "undo" able to restore the previous
+ * completion and lets a chore show when it was last done several times over.
+ * Rows go with their chore when it is deleted.
+ */
+export const choreCompletions = pgTable(
+  "chore_completions",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    choreId: uuid("chore_id")
+      .notNull()
+      .references(() => chores.id, { onDelete: "cascade" }),
+    householdId: uuid("household_id")
+      .notNull()
+      .references(() => households.id),
+    completedById: uuid("completed_by_id").references(() => users.id),
+    completedAt: timestamp("completed_at").defaultNow().notNull(),
+  },
+  (t) => [index("chore_completions_chore_idx").on(t.choreId, t.completedAt)],
 );
 
 /**
@@ -271,6 +334,9 @@ export type Recipe = typeof recipes.$inferSelect;
 export type ShoppingCategory = typeof shoppingCategories.$inferSelect;
 export type PushSubscriptionRow = typeof pushSubscriptions.$inferSelect;
 export type Chore = typeof chores.$inferSelect;
+export type ChoreCompletion = typeof choreCompletions.$inferSelect;
+export type ShoppingItemMemory = typeof shoppingItemMemory.$inferSelect;
+export type Household = typeof households.$inferSelect;
 export type User = typeof users.$inferSelect;
 export type UserLocation = typeof userLocations.$inferSelect;
 export type WebVital = typeof webVitals.$inferSelect;
