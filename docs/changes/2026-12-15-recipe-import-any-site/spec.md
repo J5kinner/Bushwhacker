@@ -35,3 +35,12 @@ Placeholder becomes "Paste a recipe link…"; the empty state no longer names a 
 ## Risks
 
 Some sites block server requests or render recipes client-side; those get "Couldn't find a recipe on that page."
+
+## Hardening after review
+
+- Only default ports (none given, or 80/443) are fetched, so the server can't probe other services; other ports get the "couldn't open" message.
+- Requests use explicit `http.Agent`/`https.Agent` instances so a proxy-aware global agent (for example `NODE_USE_ENV_PROXY`) can't route around the safe DNS lookup.
+- Response bodies go through `stream.pipeline`, so a source error, abort or premature close rejects, and every path settles once and tears down the request, response and decompressor (including on the size cap and the 10 second deadline).
+- A redirect with no `Location` says "couldn't open", not "too many redirects".
+- Also blocked: the documentation ranges 192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24, Teredo 2001::/32 and 64:ff9b:1::/48.
+- `fetchRecipe` takes an internal options argument (blocked-address predicate, timeout, size cap, port check) so the network path is tested against a local `http` server.

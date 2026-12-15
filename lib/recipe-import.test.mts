@@ -1,7 +1,11 @@
-import { test } from "node:test";
+import { after, test } from "node:test";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import zlib from "node:zlib";
 import assert from "node:assert/strict";
 import {
   canonicaliseRecipeUrl,
+  fetchRecipe,
   isBlockedAddress,
   parseRecipeHtml,
   RecipeImportError,
@@ -58,6 +62,7 @@ test("isBlockedAddress blocks private, loopback and link-local IPv4", () => {
   for (const ip of [
     "127.0.0.1", "10.1.2.3", "172.16.0.1", "172.31.255.255", "192.168.1.1",
     "169.254.169.254", "0.0.0.0", "100.64.0.1", "224.0.0.1",
+    "192.0.2.1", "198.51.100.7", "203.0.113.9",
   ]) {
     assert.equal(isBlockedAddress(ip), true, ip);
   }
@@ -72,7 +77,7 @@ test("isBlockedAddress allows public IPv4", () => {
 test("isBlockedAddress blocks private IPv6 and mapped IPv4", () => {
   for (const ip of [
     "::1", "::", "fc00::1", "fd12:3456::1", "fe80::1", "ff02::1",
-    "::ffff:127.0.0.1", "::ffff:7f00:1", "::ffff:10.0.0.1", "64:ff9b::7f00:1",
+    "::ffff:127.0.0.1", "::ffff:7f00:1", "::ffff:10.0.0.1", "64:ff9b::7f00:1", "64:ff9b:1::1", "2001::1",
   ]) {
     assert.equal(isBlockedAddress(ip), true, ip);
   }
@@ -209,4 +214,111 @@ test("parseRecipeHtml skips a Recipe without ingredients in favour of a later on
     ldPage({ "@type": "Recipe", name: "Empty", recipeIngredient: [] }) +
     ldPage({ "@type": "Recipe", name: "Full", recipeIngredient: ["1 egg"] });
   assert.equal(parseRecipeHtml(html)?.title, "Full");
+});
+
+// --- Network path, against a local server -------------------------------
+
+const recipePage = `<script type="application/ld+json">${JSON.stringify({
+  "@type": "Recipe",
+  name: "Local Soup",
+  recipeIngredient: ["1 onion"],
+})}</script>`;
+
+const servers: Server[] = [];
+async function serve(
+  handler: Parameters<typeof createServer>[1],
+): Promise<string> {
+  const server = createServer(handler);
+  servers.push(server);
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+}
+after(() => {
+  for (const s of servers) {
+    s.closeAllConnections();
+    s.close();
+  }
+});
+
+// Treat only 127.0.0.2 as blocked so the loopback test server is reachable.
+const local = {
+  anyPort: true,
+  isBlocked: (ip: string) => ip === "127.0.0.2",
+  timeoutMs: 400,
+  maxBytes: 10_000,
+};
+
+test("fetchRecipe reads a recipe from a local server", async () => {
+  const base = await serve((_, res) => {
+    res.setHeader("content-type", "text/html; charset=utf-8");
+    res.end(recipePage);
+  });
+  assert.equal((await fetchRecipe(`${base}/r`, local)).title, "Local Soup");
+});
+
+test("fetchRecipe re-checks redirect hops and refuses a blocked host", async () => {
+  const base = await serve((_, res) => {
+    const port = (servers[servers.length - 1].address() as AddressInfo).port;
+    res.writeHead(302, { location: `http://127.0.0.2:${port}/` });
+    res.end();
+  });
+  await assert.rejects(() => fetchRecipe(`${base}/`, local), /Couldn't open/);
+});
+
+test("fetchRecipe follows a safe redirect but stops after too many", async () => {
+  const base = await serve((_, res) => {
+    res.writeHead(302, { location: "/again" });
+    res.end();
+  });
+  await assert.rejects(() => fetchRecipe(`${base}/`, local), /redirects too many/);
+});
+
+test("fetchRecipe says couldn't open for a redirect with no Location", async () => {
+  const base = await serve((_, res) => {
+    res.writeHead(302);
+    res.end();
+  });
+  await assert.rejects(() => fetchRecipe(`${base}/`, local), /Couldn't open/);
+});
+
+test("fetchRecipe refuses an oversized body", async () => {
+  const base = await serve((_, res) => {
+    res.setHeader("content-type", "text/html");
+    res.write("x".repeat(6_000));
+    res.end("y".repeat(6_000));
+  });
+  await assert.rejects(() => fetchRecipe(`${base}/`, local), /too large/);
+});
+
+test("fetchRecipe refuses a gzip bomb", async () => {
+  const base = await serve((_, res) => {
+    res.writeHead(200, { "content-type": "text/html", "content-encoding": "gzip" });
+    res.end(zlib.gzipSync(Buffer.alloc(5_000_000, "a")));
+  });
+  await assert.rejects(() => fetchRecipe(`${base}/`, local), /too large/);
+});
+
+test("fetchRecipe refuses a non-HTML content type", async () => {
+  const base = await serve((_, res) => {
+    res.setHeader("content-type", "application/pdf");
+    res.end(recipePage);
+  });
+  await assert.rejects(() => fetchRecipe(`${base}/`, local), RecipeImportError);
+});
+
+test("fetchRecipe times out on a stalled gzip body", async () => {
+  const base = await serve((_, res) => {
+    res.writeHead(200, { "content-type": "text/html", "content-encoding": "gzip" });
+    res.write(zlib.gzipSync("<html>").subarray(0, 5)); // never finishes
+  });
+  const started = Date.now();
+  await assert.rejects(() => fetchRecipe(`${base}/`, local), /too long/);
+  assert.ok(Date.now() - started < 3_000);
+});
+
+test("fetchRecipe refuses non-default ports", async () => {
+  await assert.rejects(
+    () => fetchRecipe("https://example.com:8443/x"),
+    /Couldn't open/,
+  );
 });

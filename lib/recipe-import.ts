@@ -5,9 +5,10 @@
  * server it refuses anything that resolves to a private or local address.
  */
 import { lookup as dnsLookup } from "node:dns";
-import { request as httpRequest, type IncomingMessage } from "node:http";
-import { request as httpsRequest } from "node:https";
+import { Agent as HttpAgent, request as httpRequest } from "node:http";
+import { Agent as HttpsAgent, request as httpsRequest } from "node:https";
 import { isIP } from "node:net";
+import { PassThrough, pipeline, type Readable } from "node:stream";
 import zlib from "node:zlib";
 
 export type ImportedRecipe = {
@@ -22,6 +23,8 @@ export class RecipeImportError extends Error {}
 const NO_RECIPE_MESSAGE = "Couldn't find a recipe on that page.";
 const UNREACHABLE_MESSAGE =
   "Couldn't open that link. Check it and try again.";
+
+const TOO_LARGE_MESSAGE = "That page is too large to import.";
 
 const FETCH_TIMEOUT_MS = 10_000;
 const MAX_BODY_BYTES = 3 * 1024 * 1024;
@@ -102,6 +105,9 @@ function isBlockedIPv4(address: string): boolean {
     (a === 172 && b >= 16 && b <= 31) || // private
     (a === 192 && b === 0 && c === 0) || // IETF protocol assignments
     (a === 192 && b === 168) || // private
+    (a === 192 && b === 0 && c === 2) || // TEST-NET-1
+    (a === 198 && b === 51 && c === 100) || // TEST-NET-2
+    (a === 203 && b === 0 && c === 113) || // TEST-NET-3
     (a === 198 && (b === 18 || b === 19)) || // benchmarking
     a >= 224 // multicast, reserved, broadcast
   );
@@ -150,7 +156,9 @@ function isBlockedIPv6(address: string): boolean {
   if ((g[0] & 0xffc0) === 0xfe80) return true; // fe80::/10 link-local
   if ((g[0] & 0xff00) === 0xff00) return true; // multicast
   if (g[0] === 0x64 && g[1] === 0xff9b) return true; // NAT64 can reach IPv4 hosts
+  if (g[0] === 0x64 && g[1] === 0xff9b && g[2] === 1) return true; // 64:ff9b:1::/48
   if (g[0] === 0x2002) return true; // 6to4 embeds an IPv4 address
+  if (g[0] === 0x2001 && g[1] === 0) return true; // Teredo
   return false;
 }
 
@@ -263,135 +271,183 @@ export function parseRecipeHtml(
   return null;
 }
 
+/**
+ * Internal knobs so tests can point the fetch at a local server and shorten
+ * the limits. Production callers never pass these.
+ */
+export type FetchOptions = {
+  isBlocked?: (address: string) => boolean;
+  /** Allow ports other than 80/443. */
+  anyPort?: boolean;
+  timeoutMs?: number;
+  maxBytes?: number;
+};
+
+type Limits = Required<FetchOptions>;
+
 // The connection's own DNS lookup validates every resolved address, so the
 // address we check is the address we connect to (no DNS-rebinding gap).
-const safeLookup: typeof dnsLookup = ((
-  hostname: string,
-  options: unknown,
-  callback: (...args: unknown[]) => void,
-) => {
-  dnsLookup(hostname, { all: true }, (err, addresses) => {
-    if (err) return callback(err);
-    if (addresses.length === 0 || addresses.some((a) => isBlockedAddress(a.address))) {
-      return callback(new RecipeImportError(UNREACHABLE_MESSAGE));
-    }
-    const wantsAll =
-      typeof options === "object" && options !== null && "all" in options &&
-      (options as { all?: boolean }).all;
-    if (wantsAll) return callback(null, addresses);
-    return callback(null, addresses[0].address, addresses[0].family);
-  });
-}) as typeof dnsLookup;
+function makeSafeLookup(isBlocked: (address: string) => boolean): typeof dnsLookup {
+  return ((
+    hostname: string,
+    options: unknown,
+    callback: (...args: unknown[]) => void,
+  ) => {
+    dnsLookup(hostname, { all: true }, (err, addresses) => {
+      if (err) return callback(err);
+      if (addresses.length === 0 || addresses.some((a) => isBlocked(a.address))) {
+        return callback(new RecipeImportError(UNREACHABLE_MESSAGE));
+      }
+      const wantsAll =
+        typeof options === "object" &&
+        options !== null &&
+        "all" in options &&
+        (options as { all?: boolean }).all;
+      if (wantsAll) return callback(null, addresses);
+      return callback(null, addresses[0].address, addresses[0].family);
+    });
+  }) as typeof dnsLookup;
+}
 
 type FetchedPage = { status: number; location?: string; html?: string };
 
-function readBody(res: IncomingMessage): Promise<string> {
-  const encoding = String(res.headers["content-encoding"] ?? "").toLowerCase();
-  let stream: NodeJS.ReadableStream = res;
-  if (encoding === "gzip" || encoding === "x-gzip") {
-    stream = res.pipe(zlib.createGunzip());
-  } else if (encoding === "deflate") {
-    stream = res.pipe(zlib.createInflate());
-  } else if (encoding === "br") {
-    stream = res.pipe(zlib.createBrotliDecompress());
-  }
+// Explicit agents (not the global ones) so a proxy-aware global agent, such as
+// one enabled by NODE_USE_ENV_PROXY, can never route around `lookup`.
+const plainHttpAgent = new HttpAgent();
+const plainHttpsAgent = new HttpsAgent();
+
+// One request, no redirect following. Every path settles the promise exactly
+// once, and settling always tears down the request (and with it the response
+// and any decompressor).
+function fetchOnce(url: URL, limits: Limits): Promise<FetchedPage> {
+  const secure = url.protocol === "https:";
+  const send = secure ? httpsRequest : httpRequest;
   return new Promise((resolve, reject) => {
-    const chunks: Buffer[] = [];
-    let size = 0;
-    stream.on("data", (chunk: Buffer) => {
-      size += chunk.length;
-      if (size > MAX_BODY_BYTES) {
-        res.destroy();
-        reject(new RecipeImportError("That page is too large to import."));
+    let settled = false;
+    const teardown: Array<() => void> = [];
+    const settle = (action: () => void) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(deadline);
+      for (const fn of teardown) fn();
+      action();
+    };
+    const fail = (e: Error) =>
+      settle(() =>
+        reject(e instanceof RecipeImportError ? e : new RecipeImportError(UNREACHABLE_MESSAGE)),
+      );
+    const succeed = (page: FetchedPage) => settle(() => resolve(page));
+
+    const req = send(url, {
+      method: "GET",
+      agent: secure ? plainHttpsAgent : plainHttpAgent,
+      lookup: makeSafeLookup(limits.isBlocked),
+      headers: {
+        // Some hosts reject requests without a browser-ish UA.
+        "user-agent":
+          "Mozilla/5.0 (compatible; HomeSync/1.0; +https://github.com/J5kinner/Bushwhacker)",
+        accept: "text/html,application/xhtml+xml",
+        "accept-encoding": "gzip, deflate, br",
+      },
+    });
+    teardown.push(() => req.destroy());
+    // Bounds the whole request, body included.
+    const deadline = setTimeout(
+      () => fail(new RecipeImportError("That site took too long to respond.")),
+      limits.timeoutMs,
+    );
+    req.on("error", fail);
+
+    req.on("response", (res) => {
+      const status = res.statusCode ?? 0;
+      if (status < 200 || status >= 300) {
+        succeed({ status, location: String(res.headers.location ?? "") });
         return;
       }
-      chunks.push(chunk);
-    });
-    stream.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
-    stream.on("error", () => reject(new RecipeImportError(UNREACHABLE_MESSAGE)));
-  });
-}
+      const type = String(res.headers["content-type"] ?? "").toLowerCase();
+      if (!type.includes("text/html") && !type.includes("application/xhtml")) {
+        fail(new RecipeImportError(NO_RECIPE_MESSAGE));
+        return;
+      }
+      if (Number(res.headers["content-length"]) > limits.maxBytes) {
+        fail(new RecipeImportError(TOO_LARGE_MESSAGE));
+        return;
+      }
 
-// One request, no redirect following. Rejects with RecipeImportError.
-function fetchOnce(url: URL): Promise<FetchedPage> {
-  const send = url.protocol === "https:" ? httpsRequest : httpRequest;
-  return new Promise((resolve, reject) => {
-    const req = send(
-      url,
-      {
-        method: "GET",
-        lookup: safeLookup,
-        timeout: FETCH_TIMEOUT_MS,
-        headers: {
-          // Some hosts reject requests without a browser-ish UA.
-          "user-agent":
-            "Mozilla/5.0 (compatible; HomeSync/1.0; +https://github.com/J5kinner/Bushwhacker)",
-          accept: "text/html,application/xhtml+xml",
-          "accept-encoding": "gzip, deflate, br",
-        },
-      },
-      (res) => {
-        const status = res.statusCode ?? 0;
-        if (status >= 300 && status < 400) {
-          res.resume();
-          resolve({ status, location: String(res.headers.location ?? "") });
+      const encoding = String(res.headers["content-encoding"] ?? "").toLowerCase();
+      const decoder: Readable & NodeJS.WritableStream =
+        encoding === "gzip" || encoding === "x-gzip"
+          ? zlib.createGunzip()
+          : encoding === "deflate"
+            ? zlib.createInflate()
+            : encoding === "br"
+              ? zlib.createBrotliDecompress()
+              : new PassThrough();
+      teardown.push(() => {
+        res.destroy();
+        decoder.destroy();
+      });
+
+      const chunks: Buffer[] = [];
+      let size = 0;
+      decoder.on("data", (chunk: Buffer) => {
+        size += chunk.length;
+        if (size > limits.maxBytes) {
+          fail(new RecipeImportError(TOO_LARGE_MESSAGE));
           return;
         }
-        if (status < 200 || status >= 300) {
-          res.resume();
-          resolve({ status });
-          return;
-        }
-        const type = String(res.headers["content-type"] ?? "").toLowerCase();
-        if (!type.includes("text/html") && !type.includes("application/xhtml")) {
-          res.resume();
-          reject(new RecipeImportError(NO_RECIPE_MESSAGE));
-          return;
-        }
-        const length = Number(res.headers["content-length"]);
-        if (length > MAX_BODY_BYTES) {
-          res.resume();
-          reject(new RecipeImportError("That page is too large to import."));
-          return;
-        }
-        readBody(res).then((html) => resolve({ status, html }), reject);
-      },
-    );
-    // `timeout` only covers idleness; this bounds the whole request.
-    const deadline = setTimeout(() => req.destroy(), FETCH_TIMEOUT_MS);
-    req.on("timeout", () => req.destroy());
-    req.on("close", () => clearTimeout(deadline));
-    req.on("error", (e) =>
-      reject(
-        e instanceof RecipeImportError ? e : new RecipeImportError(UNREACHABLE_MESSAGE),
-      ),
-    );
+        chunks.push(chunk);
+      });
+      decoder.on("end", () =>
+        succeed({ status, html: Buffer.concat(chunks).toString("utf8") }),
+      );
+      // pipeline forwards source errors, aborts and premature closes.
+      pipeline(res, decoder, (err) => {
+        if (err) fail(err);
+      });
+    });
     req.end();
   });
 }
 
-// Reject non-public targets before connecting. Hostnames are re-checked by
-// `safeLookup` at connect time; IP literals skip DNS so are checked here.
-function assertPublicTarget(url: URL): void {
+// Reject non-public targets before connecting. Hostnames are re-checked by the
+// safe lookup at connect time; IP literals skip DNS so are checked here.
+function assertPublicTarget(url: URL, limits: Limits): void {
   if (url.protocol !== "https:" && url.protocol !== "http:") {
     throw new RecipeImportError("Recipe links must start with https://");
   }
+  // Only default ports, so the server can't be used to probe other services.
+  if (!limits.anyPort && url.port !== "") {
+    throw new RecipeImportError(UNREACHABLE_MESSAGE);
+  }
   const host = url.hostname.replace(/^\[|\]$/g, "");
-  if (isIP(host) ? isBlockedAddress(host) : isBlockedHostname(host)) {
+  if (isIP(host) ? limits.isBlocked(host) : isBlockedHostname(host)) {
     throw new RecipeImportError(UNREACHABLE_MESSAGE);
   }
 }
 
 /** Fetch a recipe page from any public site and parse it. Throws RecipeImportError. */
-export async function fetchRecipe(input: string): Promise<ImportedRecipe> {
+export async function fetchRecipe(
+  input: string,
+  options: FetchOptions = {},
+): Promise<ImportedRecipe> {
+  const limits: Limits = {
+    isBlocked: options.isBlocked ?? isBlockedAddress,
+    anyPort: options.anyPort ?? false,
+    timeoutMs: options.timeoutMs ?? FETCH_TIMEOUT_MS,
+    maxBytes: options.maxBytes ?? MAX_BODY_BYTES,
+  };
   const url = canonicaliseRecipeUrl(input);
 
-  let current = new URL(url);
+  // Canonicalisation upgrades to https; the fetch honours the original scheme
+  // only when tests allow arbitrary ports (local http servers).
+  let current = new URL(options.anyPort ? input.trim() : url);
   for (let hop = 0; ; hop++) {
-    assertPublicTarget(current);
-    const page = await fetchOnce(current);
+    assertPublicTarget(current, limits);
+    const page = await fetchOnce(current, limits);
     if (page.status >= 300 && page.status < 400) {
-      if (hop >= MAX_REDIRECTS || !page.location) {
+      if (!page.location) throw new RecipeImportError(UNREACHABLE_MESSAGE);
+      if (hop >= MAX_REDIRECTS) {
         throw new RecipeImportError("That link redirects too many times.");
       }
       try {
