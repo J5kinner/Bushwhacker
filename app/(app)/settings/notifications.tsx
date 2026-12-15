@@ -36,8 +36,7 @@ function getServerSnapshot(): null {
 
 /**
  * The live `Notification.permission` (or "unsupported"), read directly
- * rather than via `useState`+`useEffect` — see app/calendar/relative-time.tsx's
- * identical `useDeviceNow` comment: this repo's lint config flags a
+ * rather than via `useState`+`useEffect`: this repo's lint config flags a
  * synchronous `setState` call inside an effect, and `useSyncExternalStore`
  * gets the same "server and the client's first render agree, then diverge
  * safely" result with none. There is no browser event that fires when

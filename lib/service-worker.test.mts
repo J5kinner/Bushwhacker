@@ -123,11 +123,11 @@ test("an uncached immutable asset is fetched and then stored", async () => {
 
 test("an offline navigation serves that page's own cached document", async () => {
   const { listeners } = loadWorker({
-    cached: { "/calendar": body("CALENDAR-DOC"), "/shopping": body("SHOPPING-DOC") },
+    cached: { "/chores": body("CHORES-DOC"), "/shopping": body("SHOPPING-DOC") },
     network: OFFLINE,
   });
-  const r = await request(listeners, { path: "/calendar", mode: "navigate" });
-  assert.equal(await r.response!.text(), "CALENDAR-DOC");
+  const r = await request(listeners, { path: "/chores", mode: "navigate" });
+  assert.equal(await r.response!.text(), "CHORES-DOC");
 });
 
 test("an offline navigation to a never-visited page falls back to /shopping", async () => {
@@ -147,7 +147,7 @@ test("an offline non-navigation miss rejects rather than returning the HTML fall
     cached: { "/shopping": body("<!doctype html>SHOPPING-DOC") },
     network: OFFLINE,
   });
-  for (const path of ["/some/chunk.js", "/calendar"]) {
+  for (const path of ["/some/chunk.js", "/chores"]) {
     const r = await request(listeners, { path });
     assert.equal(r.response, undefined, `${path} must not receive a document`);
     assert.ok(r.error, `${path} should reject`);
