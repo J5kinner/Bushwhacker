@@ -4,8 +4,9 @@ import { eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { cookies } from "next/headers";
 import { getDb } from "@/db";
-import { pushSubscriptions, users } from "@/db/schema";
-import { getCurrentUserId } from "@/lib/household";
+import { households, pushSubscriptions, users } from "@/db/schema";
+import { getCurrentUserId, getHouseholdId } from "@/lib/household";
+import { isValidCoordinates } from "@/lib/home";
 import { THEME_COOKIE, THEME_COOKIE_MAX_AGE, themeFor } from "@/lib/theme";
 
 /**
@@ -79,4 +80,41 @@ export async function savePushSubscription(input: {
       target: pushSubscriptions.endpoint,
       set: { userId, keys: input.keys },
     });
+}
+
+/**
+ * Pin the household's home, or clear it with null. Both columns are always
+ * written together. Returns whether it was saved, so the control can show an
+ * error instead of claiming success.
+ */
+export async function setHome(
+  input: { latitude: number; longitude: number } | null,
+): Promise<boolean> {
+  const [userId, householdId] = await Promise.all([
+    getCurrentUserId(),
+    getHouseholdId(),
+  ]);
+  if (!userId || !householdId) return false;
+
+  if (
+    input !== null &&
+    (typeof input !== "object" ||
+      typeof input.latitude !== "number" ||
+      typeof input.longitude !== "number" ||
+      !isValidCoordinates(input.latitude, input.longitude))
+  ) {
+    return false;
+  }
+
+  await getDb()
+    .update(households)
+    .set({
+      homeLatitude: input === null ? null : input.latitude,
+      homeLongitude: input === null ? null : input.longitude,
+    })
+    .where(eq(households.id, householdId));
+
+  revalidatePath("/location");
+  revalidatePath("/settings");
+  return true;
 }

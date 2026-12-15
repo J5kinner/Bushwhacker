@@ -9,6 +9,7 @@ import {
   recipes,
   users,
   userLocations,
+  households,
 } from "@/db/schema";
 import { DEFAULT_SHOPPING_CATEGORIES } from "./shopping-categories";
 import { getHouseholdId, getCurrentUserId } from "./household";
@@ -214,6 +215,32 @@ export async function getMemberLocations(): Promise<MemberLocation[]> {
       .where(eq(users.householdId, householdId))
       .orderBy(asc(users.name)),
   );
+}
+
+/**
+ * The household's pinned home, or null when it has not been set.
+ * Both columns are written together, so either being null means unset.
+ * Deliberately uncached: it is one cheap row, and `revalidatePath` in `setHome` keeps it fresh.
+ */
+export async function getHomeLocation(): Promise<{
+  latitude: number;
+  longitude: number;
+} | null> {
+  const householdId = await getHouseholdId();
+  if (!householdId) return null;
+
+  const [row] = await timed("household-home", () =>
+    getDb()
+      .select({
+        latitude: households.homeLatitude,
+        longitude: households.homeLongitude,
+      })
+      .from(households)
+      .where(eq(households.id, householdId))
+      .limit(1),
+  );
+  if (!row || row.latitude === null || row.longitude === null) return null;
+  return { latitude: row.latitude, longitude: row.longitude };
 }
 
 /**
