@@ -26,7 +26,7 @@ This is the detail behind the conventions in [AGENTS.md](../AGENTS.md); read tha
 1. Change the Drizzle schema.
 2. `pnpm drizzle-kit generate` to produce the SQL migration.
 3. **Read the generated migration** before applying it — confirm it does only what you intended.
-4. `pnpm drizzle-kit migrate` to apply.
+4. A human runs `pnpm drizzle-kit migrate` from their own terminal to apply.
 5. Never hand-edit an already-applied migration; add a new one.
 
 Steps 4 and 5 are **enforced by hooks**, not left to the agent — see

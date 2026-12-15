@@ -69,7 +69,7 @@ Rollback: `git revert -m 1 <merge sha>`, then a human applies a regenerated migr
 column (additive change, no data lost).
 
 ## Notes
-Data model change recorded in ADR 0004. No calendar/chores changes in this PR.
+Data model change recorded in ADR 0004. No chores changes in this PR.
 ```
 
 ## Keep it tight
