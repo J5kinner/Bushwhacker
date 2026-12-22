@@ -4,8 +4,8 @@ import { getDb } from "@/db";
 import { pushSubscriptions } from "@/db/schema";
 
 /**
- * Web Push plumbing for the shared calendar (PR 8; ADR 0009): reminders and
- * partner-activity notifications both go through `sendPushToUsers` below.
+ * Web Push plumbing (ADR 0009). Every notification goes through
+ * `sendPushToUsers` below.
  *
  * Configured from env at module load; a deployment (or local dev) missing
  * any of the three VAPID vars runs with push silently disabled rather than
@@ -21,19 +21,6 @@ if (configured) {
   webpush.setVapidDetails(SUBJECT as string, PUBLIC_KEY as string, PRIVATE_KEY as string);
 }
 
-/**
- * Whether all three VAPID env vars are set. The reminder sender
- * (app/api/reminders/run) MUST check this before writing anything to
- * `reminder_log` — see that route's own comment on why: inserting the
- * idempotency row first and then silently no-op'ing the send here would mark
- * a reminder "sent" forever the moment it's merely unconfigured, which is
- * exactly the state of the world for the whole first hour (or however long)
- * between merging this PR and setting the env vars in Vercel.
- */
-export function isPushConfigured(): boolean {
-  return configured;
-}
-
 export interface PushPayload {
   title: string;
   body: string;
@@ -44,10 +31,9 @@ export interface PushPayload {
 /**
  * Sends `payload` to every push subscription belonging to `userIds`.
  *
- * Best-effort and NEVER throws to its caller — mirrors `recordActivity`
- * (app/calendar/actions.ts): whether a push actually lands is a nice-to-have
- * alongside a mutation (or the reminder sender's own write) that has already
- * committed, never something worth failing that over.
+ * Best-effort and NEVER throws to its caller: whether a push actually lands
+ * is a nice-to-have alongside a mutation that has already committed, never
+ * something worth failing that over.
  *
  * A 404/410 response from the push service means the subscription itself is
  * gone — iOS revokes a subscription silently (no client-side event fires to
@@ -58,7 +44,7 @@ export interface PushPayload {
  *
  * A no-op when the VAPID env vars aren't configured (see `configured`
  * above) — a preview or local dev without them must not throw on every
- * calendar mutation.
+ * mutation.
  */
 export async function sendPushToUsers(userIds: string[], payload: PushPayload): Promise<void> {
   if (!configured || userIds.length === 0) return;
