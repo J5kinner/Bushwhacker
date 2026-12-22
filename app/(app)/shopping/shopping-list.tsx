@@ -1,9 +1,10 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Minus, Plus, Trash2, ExternalLink } from "lucide-react";
+import { ChevronDown, Minus, Plus, Trash2, ExternalLink } from "lucide-react";
 import type { ShoppingItem } from "@/db/schema";
 import { extractLink, displayDomain } from "@/lib/links";
+import { guessCategory } from "@/lib/shopping-guess";
 import { useKeyboardInset } from "@/lib/use-keyboard-inset";
 import { findOnList, findRemembered, suggest, type RememberedItem } from "@/lib/shopping-memory";
 import { MAX_QUANTITY, applyOps, pendingCount, pruneConfirmed, type NewShoppingOp } from "@/lib/shopping-queue";
@@ -96,9 +97,8 @@ export function ShoppingList({
   const waiting = pendingCount(ops);
   const stalled = ops.some((o) => o.stalled && o.sent === undefined);
   const [name, setName] = useState("");
-  const [category, setCategory] = useState("");
-  // Once the user picks a category themselves, typing must stop choosing for them.
-  const [categoryPicked, setCategoryPicked] = useState(false);
+  // A category chosen by hand, where "" is "Other"; null leaves it to the app.
+  const [pickedCategory, setPickedCategory] = useState<string | null>(null);
   // The row whose quantity stepper is open.
   const [stepperId, setStepperId] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -133,19 +133,33 @@ export function ShoppingList({
 
   // The remembered category is only a default: one that has since been removed
   // from Settings is not offered, because the select could not show it.
-  function rememberedCategory(item: RememberedItem | undefined): string {
-    return item?.category && categories.includes(item.category) ? item.category : "";
+  function rememberedCategory(typed: string): string | undefined {
+    const category = findRemembered(memory, typed)?.category;
+    return category && categories.includes(category) ? category : undefined;
   }
+
+  // Picked by hand, else remembered, else guessed from the name; "" is "Other".
+  function categoryFor(typed: string): string {
+    if (pickedCategory !== null) return pickedCategory;
+    const { name: cleanName } = extractLink(typed);
+    return (
+      rememberedCategory(typed) ??
+      rememberedCategory(cleanName) ??
+      guessCategory(cleanName, categories) ??
+      ""
+    );
+  }
+
+  const category = categoryFor(name);
 
   function onNameChange(value: string) {
     setName(value);
-    if (!categoryPicked) setCategory(rememberedCategory(findRemembered(memory, value)));
+    if (!value.trim()) setPickedCategory(null);
   }
 
   function onPickSuggestion(item: RememberedItem) {
     setName(item.name);
-    setCategory(rememberedCategory(item));
-    setCategoryPicked(true);
+    setPickedCategory(null);
   }
 
   function showNotice(message: string) {
@@ -163,7 +177,7 @@ export function ShoppingList({
     e.preventDefault();
     const raw = name.trim();
     if (!raw) return;
-    const cat = category.trim() || null;
+    const cat = category || null;
     // Same rule as the server: split any pasted product URL out of the text so
     // the optimistic row shows the clean name + chip straight away.
     const { name: cleanName, url } = extractLink(raw);
@@ -174,8 +188,7 @@ export function ShoppingList({
     const quantity = onList ? Math.min(onList.quantity + 1, MAX_QUANTITY) : 1;
     if (onList) showNotice(`${onList.name} is already on the list — now ×${quantity}`);
     setName("");
-    setCategory("");
-    setCategoryPicked(false);
+    setPickedCategory(null);
     enqueue({
       type: "add",
       raw,
@@ -385,9 +398,11 @@ export function ShoppingList({
         it lifts to sit above the on-screen keyboard (keyboardInset); when the
         keyboard is closed it rests above the nav (nav height + safe area).
 
-        Mobile-first, overflow-safe form: the name takes its own full-width row,
-        then the category dropdown (flex-1, min-w-0 so it can shrink) sits beside
-        the Add button, keeping everything within a narrow viewport.
+        Mobile-first, overflow-safe form: the name (min-w-0 so it can shrink)
+        shares a row with the Add button. Once something is typed, a small pill
+        below shows where it will go. The native select lies invisibly over the
+        whole pill, so the pill is only as wide as its text and still opens the
+        phone's own picker.
       */}
       <div
         ref={barRef}
@@ -405,13 +420,22 @@ export function ShoppingList({
           </p>
         )}
         <form onSubmit={onAdd} className="space-y-2">
-          <input
-            value={name}
-            onChange={(e) => onNameChange(e.target.value)}
-            placeholder="Add an item…"
-            className="w-full rounded-lg border border-black/10 bg-transparent px-3 py-2 text-base outline-none focus:border-black/30 dark:border-white/15 dark:focus:border-white/40"
-            aria-label="Item name"
-          />
+          <div className="flex gap-2">
+            <input
+              value={name}
+              onChange={(e) => onNameChange(e.target.value)}
+              placeholder="Add an item…"
+              className="min-w-0 flex-1 rounded-lg border border-black/10 bg-transparent px-3 py-2 text-base outline-none focus:border-black/30 dark:border-white/15 dark:focus:border-white/40"
+              aria-label="Item name"
+            />
+            <button
+              type="submit"
+              className="flex shrink-0 items-center justify-center rounded-lg bg-foreground px-4 py-2 text-background"
+              aria-label="Add item"
+            >
+              <Plus className="size-5" aria-hidden />
+            </button>
+          </div>
           {suggestions.length > 0 && (
             <ul className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1">
               {suggestions.map((m) => (
@@ -429,31 +453,29 @@ export function ShoppingList({
               ))}
             </ul>
           )}
-          <div className="flex gap-2">
-            <select
-              value={category}
-              onChange={(e) => {
-                setCategory(e.target.value);
-                setCategoryPicked(true);
-              }}
-              className="min-w-0 flex-1 rounded-lg border border-black/10 bg-transparent px-3 py-2 text-base outline-none focus:border-black/30 dark:border-white/15 dark:focus:border-white/40"
-              aria-label="Category (optional)"
-            >
-              <option value="">Category (optional)</option>
-              {categories.map((c) => (
-                <option key={c} value={c}>
-                  {c}
-                </option>
-              ))}
-            </select>
-            <button
-              type="submit"
-              className="flex shrink-0 items-center justify-center rounded-lg bg-foreground px-4 py-2 text-background"
-              aria-label="Add item"
-            >
-              <Plus className="size-5" aria-hidden />
-            </button>
-          </div>
+          {name.trim() && (
+            <div className="flex h-11 items-center">
+              <div className="relative flex h-11 max-w-full items-center gap-1 rounded-full border border-black/10 px-4 text-sm text-zinc-600 focus-within:border-black/30 dark:border-white/15 dark:text-zinc-300 dark:focus-within:border-white/40">
+                <span aria-hidden className="truncate">
+                  Goes in: {category || OTHER}
+                </span>
+                <ChevronDown className="size-4 shrink-0" aria-hidden />
+                <select
+                  value={category}
+                  onChange={(e) => setPickedCategory(e.target.value)}
+                  className="absolute inset-0 w-full appearance-none text-base opacity-0"
+                  aria-label="Goes in category"
+                >
+                  <option value="">{OTHER}</option>
+                  {categories.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+          )}
         </form>
       </div>
     </div>
