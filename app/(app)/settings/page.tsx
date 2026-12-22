@@ -3,24 +3,27 @@ import { eq } from "drizzle-orm";
 import { CheckCircle2, XCircle } from "lucide-react";
 import { getDb, isDbConfigured } from "@/db";
 import { users } from "@/db/schema";
-import { getShoppingCategories } from "@/lib/queries";
+import { getHomeLocation, getShoppingCategories } from "@/lib/queries";
 import { getSetupIssue, getCurrentUserId } from "@/lib/household";
 import { auth, signOut } from "@/auth";
 import { Button } from "@/components/ui/button";
 import { SetupNotice } from "@/components/db-notice";
 import { CategoryManager } from "./category-manager";
+import { HomeSetup } from "./home-setup";
 import { LocationSetup } from "./location-setup";
 import { NotificationsSettings } from "./notifications";
 import { ThemeToggle } from "./theme-toggle";
 
 export default async function SettingsPage() {
-  const [session, categories, setupIssue, userId, headerList] = await Promise.all([
-    auth(),
-    getShoppingCategories(),
-    getSetupIssue(),
-    getCurrentUserId(),
-    headers(),
-  ]);
+  const [session, categories, home, setupIssue, userId, headerList] =
+    await Promise.all([
+      auth(),
+      getShoppingCategories(),
+      getHomeLocation(),
+      getSetupIssue(),
+      getCurrentUserId(),
+      headers(),
+    ]);
 
   // Read the deployment's own host so the endpoint shown is the one this phone
   // is actually talking to — localhost in development, the preview URL on a
@@ -120,6 +123,13 @@ export default async function SettingsPage() {
         <CategoryManager
           initialCategories={categories.map((c) => ({ id: c.id, name: c.name }))}
         />
+      </section>
+
+      <section>
+        <h2 className="mb-2 text-sm font-semibold uppercase tracking-wide text-zinc-500">
+          Home
+        </h2>
+        <HomeSetup isSet={home !== null} />
       </section>
 
       <section>

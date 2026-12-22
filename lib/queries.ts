@@ -1,14 +1,17 @@
 import { unstable_cache } from "next/cache";
-import { asc, desc, eq } from "drizzle-orm";
+import { and, asc, desc, eq } from "drizzle-orm";
 import type { Session } from "next-auth";
 import { getDb } from "@/db";
 import {
   shoppingItems,
   shoppingCategories,
+  shoppingItemMemory,
   chores,
+  choreCompletions,
   recipes,
   users,
   userLocations,
+  households,
 } from "@/db/schema";
 import { DEFAULT_SHOPPING_CATEGORIES } from "./shopping-categories";
 import { getHouseholdId, getCurrentUserId } from "./household";
@@ -24,12 +27,45 @@ import { isDbConfigured } from "@/db";
 export const CACHE_TAGS = {
   shoppingItems: "shopping-items",
   shoppingCategories: "shopping-categories",
+  shoppingMemory: "shopping-memory",
   chores: "chores",
   recipes: "recipes",
   // Nothing in-app mutates a user row today, so nothing busts this tag yet —
   // it exists for correctness if that ever changes, not because it is needed now.
   users: "users",
 } as const;
+
+// Plenty for suggestions, and bounded so the whole set can ride along with the page.
+const SHOPPING_MEMORY_LIMIT = 300;
+
+const fetchShoppingMemory = unstable_cache(
+  (householdId: string) =>
+    timed("shopping-memory", () =>
+      getDb()
+        .select({
+          nameKey: shoppingItemMemory.nameKey,
+          name: shoppingItemMemory.name,
+          category: shoppingItemMemory.category,
+          timesAdded: shoppingItemMemory.timesAdded,
+          lastAddedAt: shoppingItemMemory.lastAddedAt,
+        })
+        .from(shoppingItemMemory)
+        .where(eq(shoppingItemMemory.householdId, householdId))
+        // Most recent first, so a long-forgotten one-off is what falls off the
+        // end; the client ranks what it gets by count.
+        .orderBy(desc(shoppingItemMemory.lastAddedAt))
+        .limit(SHOPPING_MEMORY_LIMIT),
+    ),
+  ["shopping-memory"],
+  { tags: [CACHE_TAGS.shoppingMemory] },
+);
+
+/** What the household has added before, most recent first. Empty if no DB/household. */
+export async function getShoppingMemory() {
+  const householdId = await getHouseholdId();
+  if (!householdId) return [];
+  return fetchShoppingMemory(householdId);
+}
 
 const fetchShoppingItems = unstable_cache(
   (householdId: string) =>
@@ -141,6 +177,30 @@ export async function getChores() {
   return fetchChores(householdId);
 }
 
+/**
+ * The last few times a chore was done, newest first.
+ * Not cached: it is read on demand when a chore's sheet opens, and must reflect an undo at once.
+ */
+export async function getRecentCompletions(choreId: string, limit = 5) {
+  const householdId = await getHouseholdId();
+  if (!householdId) return [];
+  return getDb()
+    .select({
+      id: choreCompletions.id,
+      completedAt: choreCompletions.completedAt,
+      completedById: choreCompletions.completedById,
+    })
+    .from(choreCompletions)
+    .where(
+      and(
+        eq(choreCompletions.choreId, choreId),
+        eq(choreCompletions.householdId, householdId),
+      ),
+    )
+    .orderBy(desc(choreCompletions.completedAt))
+    .limit(limit);
+}
+
 export interface HouseholdMember {
   id: string;
   name: string;
@@ -214,6 +274,32 @@ export async function getMemberLocations(): Promise<MemberLocation[]> {
       .where(eq(users.householdId, householdId))
       .orderBy(asc(users.name)),
   );
+}
+
+/**
+ * The household's pinned home, or null when it has not been set.
+ * Both columns are written together, so either being null means unset.
+ * Deliberately uncached: it is one cheap row, and `revalidatePath` in `setHome` keeps it fresh.
+ */
+export async function getHomeLocation(): Promise<{
+  latitude: number;
+  longitude: number;
+} | null> {
+  const householdId = await getHouseholdId();
+  if (!householdId) return null;
+
+  const [row] = await timed("household-home", () =>
+    getDb()
+      .select({
+        latitude: households.homeLatitude,
+        longitude: households.homeLongitude,
+      })
+      .from(households)
+      .where(eq(households.id, householdId))
+      .limit(1),
+  );
+  if (!row || row.latitude === null || row.longitude === null) return null;
+  return { latitude: row.latitude, longitude: row.longitude };
 }
 
 /**

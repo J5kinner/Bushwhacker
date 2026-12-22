@@ -1,6 +1,25 @@
 import { BottomNav } from "@/components/bottom-nav";
+import { Suspense } from "react";
 import { LiveRefresh } from "@/components/live-refresh";
 import { PushResubscribe } from "@/components/push-resubscribe";
+import { ShoppingSync } from "@/components/shopping-sync";
+import { getCurrentUserId } from "@/lib/household";
+
+/**
+ * The two background jobs that need to know who is signed in: replaying queued
+ * shopping changes, and the refresh poll that must stand aside while they wait.
+ * Reading the session is request-time work, so it sits behind its own Suspense
+ * boundary and the rest of the shell stays prerendered.
+ */
+async function Background() {
+  const userId = await getCurrentUserId();
+  return (
+    <>
+      <ShoppingSync userId={userId} />
+      <LiveRefresh queueUserId={userId} />
+    </>
+  );
+}
 
 /**
  * The signed-in app shell: the tab bar, the live-refresh poll, and the push
@@ -29,7 +48,9 @@ export default function AppLayout({
         {children}
       </main>
       <BottomNav />
-      <LiveRefresh />
+      <Suspense fallback={null}>
+        <Background />
+      </Suspense>
       <PushResubscribe />
     </div>
   );

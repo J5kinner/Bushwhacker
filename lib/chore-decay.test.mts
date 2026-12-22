@@ -2,8 +2,11 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   calculateChoreDecay,
+  formatShortDate,
   getNextTurn,
+  getSnoozeUntil,
   groupChoresByUrgency,
+  resolveDueDate,
   type ChoreDecayInput,
   type HouseholdMemberInfo,
 } from "./chore-decay.ts";
@@ -246,3 +249,145 @@ test("groupChoresByUrgency: categorises and sorts chores correctly", () => {
   assert.equal(grouped.oneOff[0].id, "one-off-1");
 });
 
+
+// Snooze, skip, and turn override.
+// Local-time constructors are used where a weekday is asserted, since labels follow the device.
+
+const weekly = (over: Partial<ChoreDecayInput> = {}): ChoreDecayInput => ({
+  intervalDays: 7,
+  lastCompletedAt: new Date("2026-12-01T00:00:00Z"), // naturally due 2026-12-08
+  createdAt: new Date("2026-11-01T00:00:00Z"),
+  ...over,
+});
+
+test("formatShortDate: weekday, day and month", () => {
+  assert.equal(formatShortDate(new Date(2026, 11, 13, 12)), "Sun 13 Dec");
+});
+
+test("resolveDueDate: one interval after the last completion, null for one-off", () => {
+  assert.equal(resolveDueDate(weekly())?.toISOString(), "2026-12-08T00:00:00.000Z");
+  assert.equal(resolveDueDate(weekly({ intervalDays: null })), null);
+});
+
+test("resolveDueDate: a later snooze wins, an earlier one is ignored", () => {
+  const later = new Date("2026-12-20T00:00:00Z");
+  assert.equal(resolveDueDate(weekly({ snoozedUntil: later }))?.getTime(), later.getTime());
+  assert.equal(
+    resolveDueDate(weekly({ snoozedUntil: new Date("2026-12-02T00:00:00Z") }))?.toISOString(),
+    "2026-12-08T00:00:00.000Z",
+  );
+});
+
+test("calculateChoreDecay: snoozed into the future is not due or overdue", () => {
+  const now = new Date(2026, 11, 15, 9); // Tue 15 Dec, local
+  const until = new Date(2026, 11, 17, 9); // Thu 17 Dec
+  const result = calculateChoreDecay(weekly({ snoozedUntil: until }), now);
+
+  assert.equal(result.urgency, "snoozed");
+  assert.equal(result.label, "Snoozed until Thu");
+  assert.equal(result.daysOverdue, null);
+  assert.equal(result.percentage, 0);
+  assert.equal(result.dueDate?.getTime(), until.getTime());
+});
+
+test("calculateChoreDecay: a far-off snooze names the date as well as the day", () => {
+  const now = new Date(2026, 11, 15, 9);
+  const result = calculateChoreDecay(weekly({ snoozedUntil: new Date(2026, 11, 29, 9) }), now);
+  assert.equal(result.label, "Snoozed until Tue 29 Dec");
+});
+
+test("calculateChoreDecay: once the snooze passes the chore is due from snoozedUntil", () => {
+  const until = new Date("2026-12-10T00:00:00Z");
+  const chore = weekly({ snoozedUntil: until });
+
+  const atExpiry = calculateChoreDecay(chore, until);
+  assert.equal(atExpiry.urgency, "overdue");
+  assert.equal(atExpiry.dueDate?.getTime(), until.getTime());
+
+  const threeDaysAfter = calculateChoreDecay(chore, new Date("2026-12-13T00:00:00Z"));
+  assert.equal(threeDaysAfter.urgency, "overdue");
+  assert.equal(threeDaysAfter.label, "3 days overdue");
+});
+
+test("calculateChoreDecay: an earlier-than-natural snooze changes nothing", () => {
+  const now = new Date("2026-12-05T00:00:00Z");
+  const plain = calculateChoreDecay(weekly(), now);
+  const snoozed = calculateChoreDecay(
+    weekly({ snoozedUntil: new Date("2026-12-06T00:00:00Z") }),
+    now,
+  );
+  assert.deepEqual(snoozed, plain);
+});
+
+test("getSnoozeUntil: days defer from now when overdue", () => {
+  const now = new Date("2026-12-15T00:00:00Z"); // overdue since 8 Dec
+  const until = getSnoozeUntil({ kind: "days", days: 3 }, weekly(), now);
+  assert.equal(until?.toISOString(), "2026-12-18T00:00:00.000Z");
+});
+
+test("getSnoozeUntil: days defer from the due date when not yet due", () => {
+  const now = new Date("2026-12-03T00:00:00Z"); // due 8 Dec
+  const until = getSnoozeUntil({ kind: "days", days: 1 }, weekly(), now);
+  assert.equal(until?.toISOString(), "2026-12-09T00:00:00.000Z");
+});
+
+test("getSnoozeUntil: snoozing again extends the existing snooze", () => {
+  const now = new Date("2026-12-15T00:00:00Z");
+  const chore = weekly({ snoozedUntil: new Date("2026-12-17T00:00:00Z") });
+  const until = getSnoozeUntil({ kind: "days", days: 7 }, chore, now);
+  assert.equal(until?.toISOString(), "2026-12-24T00:00:00.000Z");
+});
+
+test("getSnoozeUntil: skip is one interval from now", () => {
+  const now = new Date("2026-12-15T00:00:00Z");
+  const until = getSnoozeUntil({ kind: "skip" }, weekly(), now);
+  assert.equal(until?.toISOString(), "2026-12-22T00:00:00.000Z");
+});
+
+test("getSnoozeUntil: skip never pulls a later snooze earlier", () => {
+  const now = new Date("2026-12-15T00:00:00Z");
+  const chore = weekly({ snoozedUntil: new Date("2027-01-10T00:00:00Z") });
+  const until = getSnoozeUntil({ kind: "skip" }, chore, now);
+  assert.equal(until?.toISOString(), "2027-01-10T00:00:00.000Z");
+});
+
+test("getSnoozeUntil: nothing to snooze on a one-off chore", () => {
+  assert.equal(getSnoozeUntil({ kind: "skip" }, weekly({ intervalDays: null })), null);
+});
+
+test("groupChoresByUrgency: snoozed chores leave overdue and sort soonest first", () => {
+  const now = new Date("2026-12-15T00:00:00Z");
+  const a = { id: "a", ...weekly({ snoozedUntil: new Date("2026-12-20T00:00:00Z") }) };
+  const b = { id: "b", ...weekly({ snoozedUntil: new Date("2026-12-17T00:00:00Z") }) };
+  const c = { id: "c", ...weekly() }; // overdue, not snoozed
+
+  const grouped = groupChoresByUrgency([a, b, c], now);
+  assert.deepEqual(grouped.overdue.map((x) => x.id), ["c"]);
+  assert.deepEqual(grouped.snoozed.map((x) => x.id), ["b", "a"]);
+});
+
+test("getNextTurn: an override beats alternation and the owner", () => {
+  const members: HouseholdMemberInfo[] = [
+    { id: "a", name: "Olivia" },
+    { id: "b", name: "Jonah" },
+  ];
+  const lastByA = { ownerId: "a", lastCompletedById: "a", nextTurnUserId: "a" };
+  assert.equal(getNextTurn(lastByA, members, "b").memberId, "a");
+
+  const neverDone = { ownerId: "a", lastCompletedById: null, nextTurnUserId: "b" };
+  const turn = getNextTurn(neverDone, members, "b");
+  assert.equal(turn.memberId, "b");
+  assert.equal(turn.label, "Your turn");
+});
+
+test("getNextTurn: an override naming a non-member is ignored", () => {
+  const members: HouseholdMemberInfo[] = [
+    { id: "a", name: "Olivia" },
+    { id: "b", name: "Jonah" },
+  ];
+  const turn = getNextTurn(
+    { ownerId: "a", lastCompletedById: "a", nextTurnUserId: "gone" },
+    members,
+  );
+  assert.equal(turn.memberId, "b");
+});
