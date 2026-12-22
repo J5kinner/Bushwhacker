@@ -329,3 +329,34 @@ export async function removeShoppingCategory(id: string) {
   updateTag(CACHE_TAGS.shoppingCategories);
   updateTag(CACHE_TAGS.shoppingItems);
 }
+
+/**
+ * Set the order the household walks the shop: `ids` is every category id as the
+ * user now sees them. An absolute order, so the last write wins. A category
+ * missing from the list (the other person just added it) goes after the listed
+ * ones, keeping its place relative to the other missing ones.
+ */
+export async function reorderShoppingCategories(ids: string[]) {
+  // Lower-cased first so the same uuid in two cases cannot take two places.
+  const wanted = [
+    ...new Set(ids.filter(isUuid).map((id) => id.toLowerCase())),
+  ].slice(0, 200);
+  if (wanted.length === 0) return;
+  const householdId = await getHouseholdId();
+  if (!householdId) return;
+
+  const order = sql.join(
+    wanted.map((id) => sql`${id}`),
+    sql`, `,
+  );
+  // One statement, so the order is never left half-written. array_position is
+  // 1-based and null for an unlisted id; the least() keeps that fallback within
+  // smallint.
+  await getDb()
+    .update(shoppingCategories)
+    .set({
+      position: sql`coalesce(array_position(array[${order}]::uuid[], ${shoppingCategories.id}) - 1, ${wanted.length}::int + least(${shoppingCategories.position}, ${32767 - wanted.length}::int))::smallint`,
+    })
+    .where(eq(shoppingCategories.householdId, householdId));
+  updateTag(CACHE_TAGS.shoppingCategories);
+}
