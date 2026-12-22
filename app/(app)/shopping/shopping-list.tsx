@@ -7,7 +7,15 @@ import { extractLink, displayDomain } from "@/lib/links";
 import { guessCategory } from "@/lib/shopping-guess";
 import { useKeyboardInset } from "@/lib/use-keyboard-inset";
 import { findOnList, findRemembered, suggest, usuals, type RememberedItem } from "@/lib/shopping-memory";
-import { MAX_QUANTITY, applyOps, pendingCount, pruneConfirmed, type NewShoppingOp } from "@/lib/shopping-queue";
+import {
+  MAX_QUANTITY,
+  applyOps,
+  clampQuantity,
+  pendingCount,
+  pruneConfirmed,
+  type NewShoppingOp,
+} from "@/lib/shopping-queue";
+import { countRepeats, splitItems, splitTyping } from "@/lib/shopping-split";
 import {
   changeShoppingQueue,
   enqueueShoppingOp,
@@ -142,9 +150,8 @@ export function ShoppingList({
     return category && categories.includes(category) ? category : undefined;
   }
 
-  // Picked by hand, else remembered, else guessed from the name; "" is "Other".
-  function categoryFor(typed: string): string {
-    if (pickedCategory !== null) return pickedCategory;
+  // Remembered, else guessed from the name; "" is "Other".
+  function sortedCategory(typed: string): string {
     const { name: cleanName } = extractLink(typed);
     return (
       rememberedCategory(typed) ??
@@ -154,15 +161,26 @@ export function ShoppingList({
     );
   }
 
-  const category = categoryFor(name);
+  // A hand pick wins over the sorting, for a single item only.
+  function categoryFor(typed: string): string {
+    return pickedCategory ?? sortedCategory(typed);
+  }
+
+  // What is in the box, one entry per distinct item.
+  const entries = countRepeats(splitItems(name));
+  const several = entries.length > 1;
+  const category = categoryFor(entries[0]?.name ?? "");
 
   function onNameChange(value: string) {
     setName(value);
-    if (!value.trim()) setPickedCategory(null);
+    // A pick belongs to one item: forget it once the box is emptied or holds more.
+    if (!value.trim() || countRepeats(splitItems(value)).length > 1) setPickedCategory(null);
   }
 
+  // Replaces only the item being typed, keeping those before it.
   function onPickSuggestion(item: RememberedItem) {
-    setName(item.name);
+    const { before } = splitTyping(name);
+    setName(before ? `${before} ${item.name}` : item.name);
     setPickedCategory(null);
   }
 
@@ -186,23 +204,24 @@ export function ShoppingList({
     enqueue({ type: "category", id: item.id, category: next });
   }
 
-  // Adds one item to the list; false if there was no name in the text.
-  function addItem(raw: string, cat: string | null): boolean {
+  // Adds `count` of one item. If it was already on the list, returns a notice
+  // saying so.
+  function addItem(raw: string, cat: string | null, count = 1): string | undefined {
     // Same rule as the server: split any pasted product URL out of the text so
     // the optimistic row shows the clean name + chip straight away.
     const { name: cleanName, url } = extractLink(raw);
-    if (!cleanName) return false;
+    if (!cleanName) return;
     // The same name already waiting to be bought is one line with a bigger
     // quantity, not a second line.
     const onList = findOnList(items, cleanName);
-    const quantity = onList ? Math.min(onList.quantity + 1, MAX_QUANTITY) : 1;
-    if (onList) showNotice(`${onList.name} is already on the list — now ×${quantity}`);
+    const quantity = clampQuantity((onList?.quantity ?? 0) + count);
+    const id = crypto.randomUUID();
     enqueue({
       type: "add",
       raw,
       mergeInto: onList ? { id: onList.id, quantity } : undefined,
       item: {
-        id: crypto.randomUUID(),
+        id,
         name: cleanName,
         category: cat,
         url,
@@ -210,19 +229,38 @@ export function ShoppingList({
         createdAt: new Date().toISOString(),
       },
     });
-    return true;
+    if (onList) return `${onList.name} is already on the list — now ×${quantity}`;
+    // A new line starts at one.
+    if (quantity > 1) enqueue({ type: "quantity", id, quantity });
+  }
+
+  // One notice for the whole line, so that one item's does not replace another's.
+  function addSeveral() {
+    const listed = entries.filter((e) =>
+      addItem(e.name, sortedCategory(e.name) || null, e.count),
+    ).length;
+    const already = listed > 0 ? `, ${listed} already on the list` : "";
+    showNotice(`Added ${entries.length} items${already}`);
+  }
+
+  function addSingle() {
+    const [{ name: raw, count }] = entries;
+    const message = addItem(raw, category || null, count);
+    if (message) showNotice(message);
   }
 
   function onAdd(e: React.FormEvent) {
     e.preventDefault();
-    const raw = name.trim();
-    if (!raw || !addItem(raw, category || null)) return;
+    if (entries.length === 0) return;
+    if (several) addSeveral();
+    else addSingle();
     setName("");
     setPickedCategory(null);
   }
 
   function onAddUsual(item: RememberedItem) {
-    addItem(item.name, categoryFor(item.name) || null);
+    const message = addItem(item.name, categoryFor(item.name) || null);
+    if (message) showNotice(message);
     // Its chip is about to go; do not let keyboard focus go with it.
     inputRef.current?.focus();
   }
@@ -245,7 +283,7 @@ export function ShoppingList({
 
   // One chip row: usuals before anything is typed, suggestions after.
   const blank = !name.trim();
-  const chips = blank ? (adding ? usuals(memory, items) : []) : suggest(memory, name);
+  const chips = blank ? (adding ? usuals(memory, items) : []) : suggest(memory, splitTyping(name).typing);
   const groups = groupByCategory(items, categories);
   const boughtCount = items.filter((i) => i.checked).length;
 
@@ -448,7 +486,7 @@ export function ShoppingList({
         shares a row with the Add button. Once something is typed, a small pill
         below shows where it will go. The native select lies invisibly over the
         whole pill, so the pill is only as wide as its text and still opens the
-        phone's own picker.
+        phone's own picker. With several items typed, plain text takes its place.
       */}
       <div
         ref={barRef}
@@ -478,7 +516,7 @@ export function ShoppingList({
               value={name}
               onFocus={() => setAdding(true)}
               onChange={(e) => onNameChange(e.target.value)}
-              placeholder="Add an item…"
+              placeholder="Add items… milk, eggs"
               className="min-w-0 flex-1 rounded-lg border border-black/10 bg-transparent px-3 py-2 text-base outline-none focus:border-black/30 dark:border-white/15 dark:focus:border-white/40"
               aria-label="Item name"
             />
@@ -514,25 +552,31 @@ export function ShoppingList({
           )}
           {name.trim() && (
             <div className="flex h-11 items-center">
-              <div className="relative flex h-11 max-w-full items-center gap-1 rounded-full border border-black/10 px-4 text-sm text-zinc-600 focus-within:border-black/30 dark:border-white/15 dark:text-zinc-300 dark:focus-within:border-white/40">
-                <span aria-hidden className="truncate">
-                  Goes in: {category || OTHER}
-                </span>
-                <ChevronDown className="size-4 shrink-0" aria-hidden />
-                <select
-                  value={category}
-                  onChange={(e) => setPickedCategory(e.target.value)}
-                  className="absolute inset-0 w-full appearance-none text-base opacity-0"
-                  aria-label="Goes in category"
-                >
-                  <option value="">{OTHER}</option>
-                  {categories.map((c) => (
-                    <option key={c} value={c}>
-                      {c}
-                    </option>
-                  ))}
-                </select>
-              </div>
+              {several ? (
+                <p className="truncate px-4 text-sm text-zinc-500">
+                  {entries.length} items, sorted for you
+                </p>
+              ) : (
+                <div className="relative flex h-11 max-w-full items-center gap-1 rounded-full border border-black/10 px-4 text-sm text-zinc-600 focus-within:border-black/30 dark:border-white/15 dark:text-zinc-300 dark:focus-within:border-white/40">
+                  <span aria-hidden className="truncate">
+                    Goes in: {category || OTHER}
+                  </span>
+                  <ChevronDown className="size-4 shrink-0" aria-hidden />
+                  <select
+                    value={category}
+                    onChange={(e) => setPickedCategory(e.target.value)}
+                    className="absolute inset-0 w-full appearance-none text-base opacity-0"
+                    aria-label="Goes in category"
+                  >
+                    <option value="">{OTHER}</option>
+                    {categories.map((c) => (
+                      <option key={c} value={c}>
+                        {c}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
             </div>
           )}
         </form>
