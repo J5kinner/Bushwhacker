@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { findOnList, findRemembered, nameKey, suggest, type RememberedItem } from "./shopping-memory.ts";
+import { findOnList, findRemembered, nameKey, suggest, usuals, type RememberedItem } from "./shopping-memory.ts";
 
 const mem = (name: string, timesAdded: number, lastAddedAt = 0, category: string | null = null): RememberedItem => ({
   key: nameKey(name),
@@ -56,4 +56,39 @@ test("findOnList only matches unchecked items", () => {
   assert.equal(findOnList(items, "MILK"), items[1]);
   assert.equal(findOnList([items[0]], "milk"), undefined);
   assert.equal(findOnList(items, ""), undefined);
+});
+
+test("usuals only offers items added at least three times", () => {
+  const memory = [mem("Milk", 3), mem("Saffron", 2)];
+  assert.deepEqual(usuals(memory, []).map((m) => m.name), ["Milk"]);
+});
+
+test("usuals leaves out what is waiting on the list, whatever its case", () => {
+  const memory = [mem("Milk", 3), mem("Bread", 3)];
+  const items = [{ name: " MILK ", checked: false }];
+  assert.deepEqual(usuals(memory, items).map((m) => m.name), ["Bread"]);
+});
+
+test("usuals offers a ticked item again", () => {
+  const items = [{ name: "Milk", checked: true }];
+  assert.deepEqual(usuals([mem("Milk", 3)], items).map((m) => m.name), ["Milk"]);
+});
+
+test("usuals ranks by times added, then by recency", () => {
+  const memory = [mem("Apples", 3, 10), mem("Bread", 9, 1), mem("Coffee", 3, 99)];
+  assert.deepEqual(usuals(memory, []).map((m) => m.name), ["Bread", "Coffee", "Apples"]);
+});
+
+test("usuals caps at eight unless told otherwise", () => {
+  const memory = Array.from({ length: 10 }, (_, i) => mem(`Item ${i}`, 3 + i));
+  assert.equal(usuals(memory, []).length, 8);
+  assert.equal(usuals(memory, [], 2).length, 2);
+});
+
+test("usuals does not change what it is given", () => {
+  const memory = [mem("A1", 3), mem("A2", 4)];
+  const items = [{ name: "A1", checked: true }];
+  const before = structuredClone({ memory, items });
+  usuals(memory, items);
+  assert.deepEqual({ memory, items }, before);
 });

@@ -6,7 +6,7 @@ import type { ShoppingItem } from "@/db/schema";
 import { extractLink, displayDomain } from "@/lib/links";
 import { guessCategory } from "@/lib/shopping-guess";
 import { useKeyboardInset } from "@/lib/use-keyboard-inset";
-import { findOnList, findRemembered, suggest, type RememberedItem } from "@/lib/shopping-memory";
+import { findOnList, findRemembered, suggest, usuals, type RememberedItem } from "@/lib/shopping-memory";
 import { MAX_QUANTITY, applyOps, pendingCount, pruneConfirmed, type NewShoppingOp } from "@/lib/shopping-queue";
 import {
   changeShoppingQueue,
@@ -97,6 +97,10 @@ export function ShoppingList({
   const waiting = pendingCount(ops);
   const stalled = ops.some((o) => o.stalled && o.sent === undefined);
   const [name, setName] = useState("");
+  // Set by focusing the item box, cleared once focus leaves the whole form, so
+  // that moving on to a chip does not take the chip away.
+  const [adding, setAdding] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
   // A category chosen by hand, where "" is "Other"; null leaves it to the app.
   const [pickedCategory, setPickedCategory] = useState<string | null>(null);
   // The row whose quantity and category panel is open.
@@ -182,22 +186,17 @@ export function ShoppingList({
     enqueue({ type: "category", id: item.id, category: next });
   }
 
-  function onAdd(e: React.FormEvent) {
-    e.preventDefault();
-    const raw = name.trim();
-    if (!raw) return;
-    const cat = category || null;
+  // Adds one item to the list; false if there was no name in the text.
+  function addItem(raw: string, cat: string | null): boolean {
     // Same rule as the server: split any pasted product URL out of the text so
     // the optimistic row shows the clean name + chip straight away.
     const { name: cleanName, url } = extractLink(raw);
-    if (!cleanName) return;
+    if (!cleanName) return false;
     // The same name already waiting to be bought is one line with a bigger
     // quantity, not a second line.
     const onList = findOnList(items, cleanName);
     const quantity = onList ? Math.min(onList.quantity + 1, MAX_QUANTITY) : 1;
     if (onList) showNotice(`${onList.name} is already on the list — now ×${quantity}`);
-    setName("");
-    setPickedCategory(null);
     enqueue({
       type: "add",
       raw,
@@ -211,6 +210,21 @@ export function ShoppingList({
         createdAt: new Date().toISOString(),
       },
     });
+    return true;
+  }
+
+  function onAdd(e: React.FormEvent) {
+    e.preventDefault();
+    const raw = name.trim();
+    if (!raw || !addItem(raw, category || null)) return;
+    setName("");
+    setPickedCategory(null);
+  }
+
+  function onAddUsual(item: RememberedItem) {
+    addItem(item.name, categoryFor(item.name) || null);
+    // Its chip is about to go; do not let keyboard focus go with it.
+    inputRef.current?.focus();
   }
 
   // Two-tap clear: the first tap arms a confirm state that disarms itself
@@ -229,7 +243,9 @@ export function ShoppingList({
     });
   }
 
-  const suggestions = suggest(memory, name);
+  // One chip row: usuals before anything is typed, suggestions after.
+  const blank = !name.trim();
+  const chips = blank ? (adding ? usuals(memory, items) : []) : suggest(memory, name);
   const groups = groupByCategory(items, categories);
   const boughtCount = items.filter((i) => i.checked).length;
 
@@ -449,10 +465,18 @@ export function ShoppingList({
             {notice}
           </p>
         )}
-        <form onSubmit={onAdd} className="space-y-2">
+        <form
+          onSubmit={onAdd}
+          onBlur={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget)) setAdding(false);
+          }}
+          className="space-y-2"
+        >
           <div className="flex gap-2">
             <input
+              ref={inputRef}
               value={name}
+              onFocus={() => setAdding(true)}
               onChange={(e) => onNameChange(e.target.value)}
               placeholder="Add an item…"
               className="min-w-0 flex-1 rounded-lg border border-black/10 bg-transparent px-3 py-2 text-base outline-none focus:border-black/30 dark:border-white/15 dark:focus:border-white/40"
@@ -466,17 +490,22 @@ export function ShoppingList({
               <Plus className="size-5" aria-hidden />
             </button>
           </div>
-          {suggestions.length > 0 && (
+          {chips.length > 0 && (
             <ul className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1">
-              {suggestions.map((m) => (
+              {chips.map((m) => (
                 <li key={m.key} className="shrink-0">
                   <button
                     type="button"
                     // Keep focus in the name box, so the tap is not lost to the keyboard closing.
                     onPointerDown={(e) => e.preventDefault()}
-                    onClick={() => onPickSuggestion(m)}
-                    className="rounded-full border border-black/10 px-3 py-1.5 text-sm text-zinc-600 dark:border-white/15 dark:text-zinc-300"
+                    // A usual is added at once; a suggestion only fills the box.
+                    onClick={() => (blank ? onAddUsual(m) : onPickSuggestion(m))}
+                    aria-label={blank ? `Add ${m.name}` : undefined}
+                    className={`rounded-full border border-black/10 px-3 py-1.5 text-sm text-zinc-600 dark:border-white/15 dark:text-zinc-300 ${
+                      blank ? "flex min-h-11 items-center gap-1" : ""
+                    }`}
                   >
+                    {blank && <Plus className="size-4 shrink-0" aria-hidden />}
                     {m.name}
                   </button>
                 </li>
