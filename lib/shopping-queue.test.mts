@@ -215,3 +215,30 @@ test("clampQuantity rounds and bounds", () => {
   assert.equal(clampQuantity(Number.NaN), 1);
   assert.equal(clampQuantity(99.4), 99);
 });
+
+const move = (id: string, category: string | null): ShoppingOp => ({
+  opId: `cat-${id}`,
+  type: "category",
+  id,
+  category,
+});
+
+test("a category op moves the item, and null puts it back in Other", () => {
+  assert.equal(applyOps([item("a")], [move("a", "Dairy")])[0].category, "Dairy");
+  assert.equal(applyOps([item("a", { category: "Dairy" })], [move("a", null)])[0].category, null);
+});
+
+test("a category op applies to an offline add that is still queued", () => {
+  assert.equal(applyOps([], [add("milk"), move("milk", "Dairy")])[0].category, "Dairy");
+});
+
+test("a category op is confirmed once the item has that category", () => {
+  assert.equal(isConfirmed(move("a", "Dairy"), [item("a", { category: "Dairy" })]), true);
+  assert.equal(isConfirmed(move("a", "Dairy"), [item("a")]), false);
+  assert.equal(isConfirmed(move("a", null), [item("a")]), true);
+  assert.equal(isConfirmed(move("a", null), [item("a", { category: "Dairy" })]), false);
+});
+
+test("parseQueue keeps a category op", () => {
+  assert.deepEqual(parseQueue(JSON.stringify([move("a", null)])), [move("a", null)]);
+});

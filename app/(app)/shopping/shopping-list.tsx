@@ -99,7 +99,7 @@ export function ShoppingList({
   const [name, setName] = useState("");
   // A category chosen by hand, where "" is "Other"; null leaves it to the app.
   const [pickedCategory, setPickedCategory] = useState<string | null>(null);
-  // The row whose quantity stepper is open.
+  // The row whose quantity and category panel is open.
   const [stepperId, setStepperId] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const noticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -171,6 +171,15 @@ export function ShoppingList({
   function setQuantity(item: ShoppingItem, quantity: number) {
     const next = Math.min(Math.max(quantity, 1), MAX_QUANTITY);
     if (next !== item.quantity) enqueue({ type: "quantity", id: item.id, quantity: next });
+  }
+
+  // Closes the panel as the row jumps to its new heading, rather than leaving
+  // it open somewhere else on the screen.
+  function moveToCategory(item: ShoppingItem, value: string) {
+    const next = value || null;
+    if (next === (item.category?.trim() || null)) return;
+    setStepperId(null);
+    enqueue({ type: "category", id: item.id, category: next });
   }
 
   function onAdd(e: React.FormEvent) {
@@ -289,8 +298,9 @@ export function ShoppingList({
                     <div className="min-w-0 flex-1">
                       {/*
                         Tapping the name (or the ×N badge inside it) opens the
-                        quantity stepper. The name is the only target an item at
-                        quantity 1 has, and it is the largest one on the row.
+                        quantity stepper and category picker. The name is the only
+                        target an item at quantity 1 has, and it is the largest
+                        one on the row.
                       */}
                       <button
                         type="button"
@@ -298,7 +308,7 @@ export function ShoppingList({
                           setStepperId(stepperId === item.id ? null : item.id)
                         }
                         aria-expanded={stepperId === item.id}
-                        aria-label={`${item.name}, quantity ${item.quantity}. Change quantity`}
+                        aria-label={`${item.name}, quantity ${item.quantity}, category ${item.category?.trim() || OTHER}. Change quantity or category`}
                         className={`block w-full text-left wrap-break-word text-base ${
                           item.checked ? "text-zinc-400 line-through" : ""
                         }`}
@@ -311,28 +321,48 @@ export function ShoppingList({
                         )}
                       </button>
                       {stepperId === item.id && (
-                        <div className="mt-1 inline-flex items-center rounded-full border border-black/10 dark:border-white/15">
-                          <button
-                            type="button"
-                            onClick={() => setQuantity(item, item.quantity - 1)}
-                            disabled={item.quantity <= 1}
-                            className="flex size-11 items-center justify-center rounded-full disabled:opacity-30"
-                            aria-label={`One fewer ${item.name}`}
+                        // The picker drops to its own line when the row is too narrow.
+                        <div className="mt-1 flex flex-wrap items-center gap-2">
+                          <div className="inline-flex items-center rounded-full border border-black/10 dark:border-white/15">
+                            <button
+                              type="button"
+                              onClick={() => setQuantity(item, item.quantity - 1)}
+                              disabled={item.quantity <= 1}
+                              className="flex size-11 items-center justify-center rounded-full disabled:opacity-30"
+                              aria-label={`One fewer ${item.name}`}
+                            >
+                              <Minus className="size-4" aria-hidden />
+                            </button>
+                            <span className="min-w-8 text-center text-sm tabular-nums">
+                              {item.quantity}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setQuantity(item, item.quantity + 1)}
+                              disabled={item.quantity >= MAX_QUANTITY}
+                              className="flex size-11 items-center justify-center rounded-full disabled:opacity-30"
+                              aria-label={`One more ${item.name}`}
+                            >
+                              <Plus className="size-4" aria-hidden />
+                            </button>
+                          </div>
+                          <select
+                            value={item.category?.trim() || ""}
+                            onChange={(e) => moveToCategory(item, e.target.value)}
+                            className="h-11 min-w-0 flex-1 basis-32 rounded-lg border border-black/10 bg-transparent px-2 text-base outline-none focus:border-black/30 dark:border-white/15 dark:focus:border-white/40"
+                            aria-label={`Category for ${item.name}`}
                           >
-                            <Minus className="size-4" aria-hidden />
-                          </button>
-                          <span className="min-w-8 text-center text-sm tabular-nums">
-                            {item.quantity}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => setQuantity(item, item.quantity + 1)}
-                            disabled={item.quantity >= MAX_QUANTITY}
-                            className="flex size-11 items-center justify-center rounded-full disabled:opacity-30"
-                            aria-label={`One more ${item.name}`}
-                          >
-                            <Plus className="size-4" aria-hidden />
-                          </button>
+                            <option value="">{OTHER}</option>
+                            {categories.map((c) => (
+                              <option key={c} value={c}>
+                                {c}
+                              </option>
+                            ))}
+                            {/* A category since removed, or from before the list: still shown. */}
+                            {item.category?.trim() && !categories.includes(item.category.trim()) && (
+                              <option value={item.category.trim()}>{item.category.trim()}</option>
+                            )}
+                          </select>
                         </div>
                       )}
                       {item.url && (

@@ -51,6 +51,7 @@ type OpBody =
       mergeInto?: { id: string; quantity: number };
     }
   | { type: "quantity"; id: string; quantity: number }
+  | { type: "category"; id: string; category: string | null }
   | { type: "check"; id: string; checked: boolean }
   | { type: "delete"; id: string }
   | { type: "clear"; ids: string[] };
@@ -128,6 +129,8 @@ export function isConfirmed(op: ShoppingOp, items: ShoppingItem[]): boolean {
       );
     case "quantity":
       return items.some((i) => i.id === op.id && i.quantity === clampQuantity(op.quantity));
+    case "category":
+      return items.some((i) => i.id === op.id && i.category === op.category);
     case "check":
       return items.some((i) => i.id === op.id && i.checked === op.checked);
     case "delete":
@@ -184,6 +187,9 @@ export function applyOps(items: ShoppingItem[], ops: ShoppingOp[]): ShoppingItem
           i.id === op.id ? { ...i, quantity: clampQuantity(op.quantity) } : i,
         );
         break;
+      case "category":
+        out = out.map((i) => (i.id === op.id ? { ...i, category: op.category } : i));
+        break;
       case "check":
         out = out.map((i) => (i.id === op.id ? { ...i, checked: op.checked } : i));
         break;
@@ -200,7 +206,7 @@ export function applyOps(items: ShoppingItem[], ops: ShoppingOp[]): ShoppingItem
   return out;
 }
 
-const OP_TYPES = new Set(["add", "check", "delete", "clear", "quantity"]);
+const OP_TYPES = new Set(["add", "check", "delete", "clear", "quantity", "category"]);
 
 /** Read a stored queue, tolerating a missing, corrupt or hand-edited value. */
 export function parseQueue(json: string | null): ShoppingOp[] {

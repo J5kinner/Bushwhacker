@@ -148,6 +148,49 @@ export async function setShoppingItemQuantity(id: string, quantity: number) {
   updateTag(CACHE_TAGS.shoppingItems);
 }
 
+/**
+ * Move an item to one of the household's categories (null is "Other") and
+ * remember that for next time. An absolute value, so it is safe to replay; if
+ * two of us set it at once the last write wins. A category that is no longer
+ * the household's writes nothing. It is not another add, so an item already
+ * remembered keeps its count and its date.
+ */
+export async function setShoppingItemCategory(id: string, category: string | null) {
+  if (!isUuid(id)) return;
+  const householdId = await getHouseholdId();
+  if (!householdId) return;
+  const db = getDb();
+  const next = category?.trim() || null;
+
+  if (next) {
+    const [known] = await db
+      .select({ id: shoppingCategories.id })
+      .from(shoppingCategories)
+      .where(
+        and(eq(shoppingCategories.householdId, householdId), eq(shoppingCategories.name, next)),
+      )
+      .limit(1);
+    if (!known) return;
+  }
+
+  const [item] = await db
+    .update(shoppingItems)
+    .set({ category: next })
+    .where(and(eq(shoppingItems.id, id), eq(shoppingItems.householdId, householdId)))
+    .returning({ name: shoppingItems.name });
+  if (!item) return;
+
+  await db
+    .insert(shoppingItemMemory)
+    .values({ householdId, nameKey: nameKey(item.name), name: item.name, category: next })
+    .onConflictDoUpdate({
+      target: [shoppingItemMemory.householdId, shoppingItemMemory.nameKey],
+      set: { category: next },
+    });
+  updateTag(CACHE_TAGS.shoppingItems);
+  updateTag(CACHE_TAGS.shoppingMemory);
+}
+
 export async function setShoppingItemChecked(id: string, checked: boolean) {
   const householdId = await getHouseholdId();
   if (!householdId) return;

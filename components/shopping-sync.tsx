@@ -5,6 +5,7 @@ import {
   addShoppingItem,
   clearBoughtItems,
   deleteShoppingItem,
+  setShoppingItemCategory,
   setShoppingItemChecked,
   setShoppingItemQuantity,
 } from "@/app/(app)/shopping/actions";
@@ -43,6 +44,8 @@ function sendOp(op: ShoppingOp): Promise<void> {
       });
     case "quantity":
       return setShoppingItemQuantity(op.id, op.quantity);
+    case "category":
+      return setShoppingItemCategory(op.id, op.category);
     case "check":
       return setShoppingItemChecked(op.id, op.checked);
     case "delete":
