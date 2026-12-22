@@ -99,7 +99,7 @@ const KINDS: Kind[] = [
   {
     headings: "oil, sauce, condiment, pantry",
     words: `oil, olive oil, vegetable oil, canola oil, sesame oil, coconut oil, rice bran oil,
-      cooking spray, vinegar, balsamic`,
+      cooking spray, vinegar, red wine vinegar, white wine vinegar, balsamic`,
   },
   {
     headings: "spice, seasoning, herb, condiment, pantry",
@@ -154,7 +154,7 @@ const KINDS: Kind[] = [
   {
     // Household consumables
     headings: "household, cleaning, laundry",
-    words: `toilet paper, toilet roll, loo paper, paper towel, tissue, napkin, serviette, foil,
+    words: `toilet paper, toilet roll, loo paper, paper towel, tea towel, tissue, napkin, serviette, foil,
       alfoil, aluminium foil, cling wrap, glad wrap, baking paper, bin liner, bin bag,
       garbage bag, sandwich bag, zip lock bag, freezer bag, battery, light globe, light bulb,
       matches, candle`,

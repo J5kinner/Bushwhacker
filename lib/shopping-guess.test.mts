@@ -59,6 +59,7 @@ test("common items land where a household would look", () => {
 });
 
 test("the longest phrase wins", () => {
+  expect(FULL, { "tea towels": "Cleaning", "red wine vinegar": "Sauces" });
   expect(FULL, {
     "peanut butter": "Tins / jars",
     butter: "Dairy",
