@@ -60,7 +60,10 @@ export function CategoryManager({
     });
   }
 
+  // The buttons are aria-disabled rather than disabled, so that focus is not
+  // lost when a move takes a row to the top or bottom.
   function move(from: number, to: number) {
+    if (saving || to < 0 || to >= optimistic.length) return;
     // Built from what is on screen, so a second tap before the first has saved
     // sends both moves.
     const ids = optimistic.map((c) => c.id);
@@ -124,8 +127,8 @@ export function CategoryManager({
                 <button
                   type="button"
                   onClick={() => move(index, index - 1)}
-                  disabled={saving || index === 0}
-                  className="flex size-11 items-center justify-center text-zinc-400 hover:text-foreground disabled:opacity-30"
+                  aria-disabled={saving || index === 0}
+                  className="flex size-11 items-center justify-center text-zinc-400 hover:text-foreground aria-disabled:opacity-30"
                   aria-label={`Move ${category.name} up`}
                 >
                   <ChevronUp className="size-5" aria-hidden />
@@ -133,8 +136,8 @@ export function CategoryManager({
                 <button
                   type="button"
                   onClick={() => move(index, index + 1)}
-                  disabled={saving || index === optimistic.length - 1}
-                  className="flex size-11 items-center justify-center text-zinc-400 hover:text-foreground disabled:opacity-30"
+                  aria-disabled={saving || index === optimistic.length - 1}
+                  className="flex size-11 items-center justify-center text-zinc-400 hover:text-foreground aria-disabled:opacity-30"
                   aria-label={`Move ${category.name} down`}
                 >
                   <ChevronDown className="size-5" aria-hidden />
