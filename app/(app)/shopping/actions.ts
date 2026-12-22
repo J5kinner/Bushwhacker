@@ -24,16 +24,21 @@ import { MAX_QUANTITY, clampQuantity, isUuid } from "@/lib/shopping-queue";
  * instead of adding a second line. `input.mergeInto` is the client's own view of
  * that: an absolute quantity for a named item, so a replay cannot count twice.
  * Without it, or if that item has gone, the match is found by name here and
- * bumped by one in a single statement.
+ * bumped by `input.count` (how many were typed, one by default) in a single
+ * statement.
  *
  * Every add teaches the household's item memory (what the name was, its
  * category, how often it is added), which drives suggestions and the remembered
- * category. A replay changes nothing, so it is not counted again.
+ * category. A replay changes nothing, so it is not counted again. The category
+ * is usually the phone's guess, perhaps made from an out-of-date memory, so it
+ * only replaces a remembered one when `input.picked` says it was chosen by hand.
  */
 export async function addShoppingItem(input: {
   id?: string;
   name: string;
   category?: string | null;
+  picked?: boolean;
+  count?: number;
   mergeInto?: { id: string; quantity: number };
 }) {
   // `input.name` is the raw typed text; the server is the source of truth for
@@ -45,6 +50,7 @@ export async function addShoppingItem(input: {
   const db = getDb();
   const key = nameKey(name);
   const typedCategory = input.category?.trim() || null;
+  const count = clampQuantity(input.count ?? 1);
 
   async function learn(category: string | null) {
     await db
@@ -54,7 +60,9 @@ export async function addShoppingItem(input: {
         target: [shoppingItemMemory.householdId, shoppingItemMemory.nameKey],
         set: {
           name,
-          category,
+          category: input.picked
+            ? category
+            : sql`coalesce(${shoppingItemMemory.category}, ${category}::text)`,
           // smallint: stop at its ceiling rather than overflow on the 32,768th add.
           timesAdded: sql`least(${shoppingItemMemory.timesAdded} + 1, 32767)`,
           lastAddedAt: new Date(),
@@ -62,6 +70,17 @@ export async function addShoppingItem(input: {
       });
     updateTag(CACHE_TAGS.shoppingItems);
     updateTag(CACHE_TAGS.shoppingMemory);
+  }
+
+  // Already added under this id: a replay after a lost response. Without this it
+  // would match its own row by name below and count twice.
+  if (isUuid(input.id)) {
+    const [existing] = await db
+      .select({ id: shoppingItems.id })
+      .from(shoppingItems)
+      .where(and(eq(shoppingItems.id, input.id), eq(shoppingItems.householdId, householdId)))
+      .limit(1);
+    if (existing) return;
   }
 
   const mergeId = input.mergeInto?.id;
@@ -103,7 +122,7 @@ export async function addShoppingItem(input: {
     .limit(1);
   const [bumped] = await db
     .update(shoppingItems)
-    .set({ quantity: sql`least(${shoppingItems.quantity} + 1, ${MAX_QUANTITY})` })
+    .set({ quantity: sql`least(${shoppingItems.quantity} + ${count}::int, ${MAX_QUANTITY})` })
     .where(
       and(
         eq(shoppingItems.householdId, householdId),
@@ -125,6 +144,7 @@ export async function addShoppingItem(input: {
       name,
       url,
       category: typedCategory,
+      quantity: count,
       addedById: await getCurrentUserId(),
     })
     .onConflictDoNothing({ target: shoppingItems.id })

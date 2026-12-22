@@ -100,7 +100,8 @@ The page loads the 300 most recently added items, which is ample for this.
   - Suggestions match the text after the last comma, and tapping one replaces only that part.
   - A name repeated on the same line becomes one item with a higher quantity. This must be counted within the line, because the on-screen list does not update between adds.
 
-Each item is its own queued add, so offline replay needs no change.
+Each item is its own queued add, carrying how many were typed.
+Review found two gaps in the add path, fixed here: a guess made from out-of-date memory no longer replaces a remembered category, and an add replayed after a lost response no longer counts twice.
 "Tomatoes, tinned" becomes two items; "tinned tomatoes" is the way to write it.
 
 ## PR 5 — categories in shop order

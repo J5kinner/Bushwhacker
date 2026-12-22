@@ -41,6 +41,8 @@ function sendOp(op: ShoppingOp): Promise<void> {
         name: op.raw,
         category: op.item.category,
         mergeInto: op.mergeInto,
+        count: op.count,
+        picked: op.picked,
       });
     case "quantity":
       return setShoppingItemQuantity(op.id, op.quantity);

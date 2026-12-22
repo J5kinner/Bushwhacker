@@ -206,7 +206,11 @@ export function ShoppingList({
 
   // Adds `count` of one item. If it was already on the list, returns a notice
   // saying so.
-  function addItem(raw: string, cat: string | null, count = 1): string | undefined {
+  function addItem(
+    raw: string,
+    cat: string | null,
+    { count = 1, picked = false } = {},
+  ): string | undefined {
     // Same rule as the server: split any pasted product URL out of the text so
     // the optimistic row shows the clean name + chip straight away.
     const { name: cleanName, url } = extractLink(raw);
@@ -215,13 +219,14 @@ export function ShoppingList({
     // quantity, not a second line.
     const onList = findOnList(items, cleanName);
     const quantity = clampQuantity((onList?.quantity ?? 0) + count);
-    const id = crypto.randomUUID();
     enqueue({
       type: "add",
       raw,
       mergeInto: onList ? { id: onList.id, quantity } : undefined,
+      count,
+      picked,
       item: {
-        id,
+        id: crypto.randomUUID(),
         name: cleanName,
         category: cat,
         url,
@@ -230,14 +235,12 @@ export function ShoppingList({
       },
     });
     if (onList) return `${onList.name} is already on the list — now ×${quantity}`;
-    // A new line starts at one.
-    if (quantity > 1) enqueue({ type: "quantity", id, quantity });
   }
 
   // One notice for the whole line, so that one item's does not replace another's.
   function addSeveral() {
     const listed = entries.filter((e) =>
-      addItem(e.name, sortedCategory(e.name) || null, e.count),
+      addItem(e.name, sortedCategory(e.name) || null, { count: e.count }),
     ).length;
     const already = listed > 0 ? `, ${listed} already on the list` : "";
     showNotice(`Added ${entries.length} items${already}`);
@@ -245,7 +248,7 @@ export function ShoppingList({
 
   function addSingle() {
     const [{ name: raw, count }] = entries;
-    const message = addItem(raw, category || null, count);
+    const message = addItem(raw, category || null, { count, picked: pickedCategory !== null });
     if (message) showNotice(message);
   }
 

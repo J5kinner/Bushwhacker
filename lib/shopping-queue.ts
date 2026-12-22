@@ -49,6 +49,10 @@ type OpBody =
        * absolute quantity, not "plus one", so a replay cannot count twice.
        */
       mergeInto?: { id: string; quantity: number };
+      /** How many were typed ("milk, milk"); one when absent. */
+      count?: number;
+      /** The category was chosen by hand, so it should replace the remembered one. */
+      picked?: boolean;
     }
   | { type: "quantity"; id: string; quantity: number }
   | { type: "category"; id: string; category: string | null }
@@ -175,7 +179,7 @@ export function applyOps(items: ShoppingItem[], ops: ShoppingOp[]): ShoppingItem
           {
             ...op.item,
             householdId: "optimistic",
-            quantity: 1,
+            quantity: clampQuantity(op.count ?? 1),
             checked: false,
             createdAt: new Date(op.item.createdAt),
           },

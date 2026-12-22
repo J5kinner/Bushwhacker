@@ -243,13 +243,11 @@ test("parseQueue keeps a category op", () => {
   assert.deepEqual(parseQueue(JSON.stringify([move("a", null)])), [move("a", null)]);
 });
 
-test("an add followed by a quantity op shows and confirms the quantity", () => {
-  const set: ShoppingOp = { opId: "q", type: "quantity", id: "milk", quantity: 2 };
-  const ops: ShoppingOp[] = [{ ...add("milk"), sent: 1 }, { ...set, sent: 1 }];
-  assert.equal(applyOps([], ops)[0].quantity, 2);
-  // The server has the add but not yet the quantity: only the add is forgotten.
-  const added = [item("milk")];
-  assert.deepEqual(pruneConfirmed(ops, added), [ops[1]]);
-  assert.equal(applyOps(added, pruneConfirmed(ops, added))[0].quantity, 2);
-  assert.deepEqual(pruneConfirmed(ops, [item("milk", { quantity: 2 })]), []);
+test("an add of several shows, and is confirmed, at that quantity", () => {
+  const several = { ...add("milk"), count: 3 };
+  assert.equal(applyOps([], [several])[0].quantity, 3);
+  assert.equal(applyOps([], [{ ...several, count: 500 }])[0].quantity, 99);
+  // The server may have merged differently; its own row is what shows from then on.
+  assert.equal(applyOps([item("milk", { quantity: 3 })], [several])[0].quantity, 3);
+  assert.equal(isConfirmed(several, [item("milk", { quantity: 3 })]), true);
 });
