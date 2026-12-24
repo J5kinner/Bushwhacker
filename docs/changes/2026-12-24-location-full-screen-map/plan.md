@@ -46,14 +46,14 @@ If that misses too, stop here and keep Directions.
 
 ## PR 3 — `feat/location-route`
 
-- [ ] `location/actions.ts`: add `getRoute(mode)`, for signed-in household members only.
-- [ ] `location/route-panel.tsx` (new): the toggle, time, distance, loading, failure and "Update route".
-- [ ] Say so when the route stops well short of a person, such as across water, using the route's `gaps`.
-- [ ] `location/location-map.tsx`: draw the line beneath the dots, remove it, and fit it when it first appears.
-- [ ] `location/location-view.tsx` and `location-card.tsx`: hold the route state.
-- [ ] `lib/directions.ts`: add the travel mode to both links.
+- [x] `location/actions.ts`: add `getRoute(mode)`, for signed-in household members only.
+- [x] `location/route-panel.tsx` (new): the toggle, time, distance, loading, failure and "Update route".
+- [x] Say so when the route stops well short of a person, such as across water, using the route's `gaps`.
+- [x] `location/location-map.tsx`: draw the line beneath the dots, remove it, and fit it when it first appears.
+- [x] `location/location-view.tsx` and `location-card.tsx`: hold the route state.
+- [x] `lib/directions.ts`: add the travel mode to both links.
 - [x] `README.md`: how to rebuild the road data (done in PR 2).
-- [ ] `next.config.ts`: bundle `data/roads.bin` with the Location route through `outputFileTracingIncludes`, or it will be missing on Vercel.
+- [x] `next.config.ts`: bundle `data/roads.bin` with the Location route through `outputFileTracingIncludes`, or it will be missing on Vercel.
 
 ## Risks
 
