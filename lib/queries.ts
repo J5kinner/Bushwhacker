@@ -1,5 +1,5 @@
 import { unstable_cache } from "next/cache";
-import { and, asc, desc, eq } from "drizzle-orm";
+import { and, asc, desc, eq, gte, lte } from "drizzle-orm";
 import type { Session } from "next-auth";
 import { getDb } from "@/db";
 import {
@@ -9,6 +9,7 @@ import {
   chores,
   choreCompletions,
   recipes,
+  mealPlans,
   users,
   userLocations,
   households,
@@ -16,6 +17,7 @@ import {
 import { DEFAULT_SHOPPING_CATEGORIES } from "./shopping-categories";
 import { getHouseholdId, getCurrentUserId } from "./household";
 import { timed } from "./timing";
+import type { Meal } from "./meal-week";
 import { isDbConfigured } from "@/db";
 
 /**
@@ -30,6 +32,7 @@ export const CACHE_TAGS = {
   shoppingMemory: "shopping-memory",
   chores: "chores",
   recipes: "recipes",
+  mealPlans: "meal-plans",
   // Nothing in-app mutates a user row today, so nothing busts this tag yet —
   // it exists for correctness if that ever changes, not because it is needed now.
   users: "users",
@@ -155,6 +158,59 @@ export async function getRecipes() {
   const householdId = await getHouseholdId();
   if (!householdId) return [];
   return fetchRecipes(householdId);
+}
+
+// The dates are arguments so they are part of the cache key: working out "today" in here would
+// freeze whichever week was first cached.
+const fetchMealPlans = unstable_cache(
+  (householdId: string, from: string, to: string) =>
+    timed("meal-plans", () =>
+      getDb()
+        .select({
+          date: mealPlans.date,
+          slot: mealPlans.slot,
+          title: mealPlans.title,
+          recipeId: mealPlans.recipeId,
+          cookId: mealPlans.cookId,
+        })
+        .from(mealPlans)
+        .where(
+          and(
+            eq(mealPlans.householdId, householdId),
+            gte(mealPlans.date, from),
+            lte(mealPlans.date, to),
+          ),
+        ),
+    ),
+  ["meal-plans"],
+  { tags: [CACHE_TAGS.mealPlans] },
+);
+
+/** Meals planned from `from` to `to` inclusive (YYYY-MM-DD). Empty if no DB/household. */
+export async function getMealPlans(from: string, to: string): Promise<Meal[]> {
+  const householdId = await getHouseholdId();
+  if (!householdId) return [];
+  return fetchMealPlans(householdId, from, to);
+}
+
+/**
+ * The household's IANA timezone, which decides what "today" is.
+ * Falls back to the schema default when there is no household yet.
+ * Uncached: one cheap row.
+ */
+export async function getHouseholdTimezone(): Promise<string> {
+  const fallback = "Australia/Sydney";
+  const householdId = await getHouseholdId();
+  if (!householdId) return fallback;
+
+  const [row] = await timed("household-timezone", () =>
+    getDb()
+      .select({ timezone: households.timezone })
+      .from(households)
+      .where(eq(households.id, householdId))
+      .limit(1),
+  );
+  return row?.timezone ?? fallback;
 }
 
 const fetchChores = unstable_cache(

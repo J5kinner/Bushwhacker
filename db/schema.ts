@@ -6,6 +6,7 @@ import {
   boolean,
   smallint,
   timestamp,
+  date,
   check,
   unique,
   index,
@@ -153,6 +154,38 @@ export const recipes = pgTable(
     createdAt: timestamp("created_at").defaultNow().notNull(),
   },
   (t) => [unique("recipes_household_url").on(t.householdId, t.url)],
+);
+
+/**
+ * What the household has planned to cook, one row per meal.
+ * A meal that is not planned has no row.
+ *
+ * `date` is a calendar day in the household's timezone, held as a plain `date` (read as
+ * YYYY-MM-DD) rather than a timestamp, so "Friday's dinner" never moves with an offset or
+ * daylight saving.
+ * The unique key is one dish per meal per day, and is what saving upserts on.
+ * `title` is always stored, even for a saved recipe, so deleting the recipe clears only the link
+ * and the dish stays on the plan.
+ */
+export const mealPlans = pgTable(
+  "meal_plans",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    householdId: uuid("household_id")
+      .notNull()
+      .references(() => households.id),
+    date: date("date", { mode: "string" }).notNull(),
+    slot: text("slot", { enum: ["breakfast", "lunch", "dinner"] }).notNull(),
+    title: text("title").notNull(),
+    recipeId: uuid("recipe_id").references(() => recipes.id, { onDelete: "set null" }),
+    // Who is cooking; null means both of us.
+    cookId: uuid("cook_id").references(() => users.id),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+  },
+  (t) => [
+    unique("meal_plans_household_date_slot").on(t.householdId, t.date, t.slot),
+    check("meal_plans_slot_known", sql`${t.slot} in ('breakfast', 'lunch', 'dinner')`),
+  ],
 );
 
 /**
