@@ -27,7 +27,7 @@ export const metadata: Metadata = {
   description: "Shared shopping, calendar, and chores for a two-person household.",
   manifest: "/manifest.webmanifest",
   appleWebApp: { capable: true, statusBarStyle: "default", title: "HomeSync" },
-  icons: { icon: "/icon.svg", apple: "/icon.svg" },
+  icons: { icon: "/icon.svg", apple: "/apple-touch-icon.png" },
 };
 
 export const viewport: Viewport = {
