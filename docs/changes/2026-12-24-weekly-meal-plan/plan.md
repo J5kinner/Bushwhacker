@@ -16,7 +16,7 @@ Only planned meals are shown; an empty day shows "+".
 | 1 | Plan the week's meals and see who is cooking | — |
 | 2 | A daily reminder push to whoever is cooking | 1 |
 
-PR 2 is still to come, and is what meets "told in time to do something about it".
+PR 2 is what meets "told in time to do something about it".
 
 ## PR 1
 
@@ -27,6 +27,15 @@ PR 2 is still to come, and is what meets "told in time to do something about it"
 - [x] `recipes/meal-week.tsx` and `meal-day-sheet.tsx`: the strip and the sheet, with optimistic saving.
 - [x] `recipes/page.tsx` and `loading.tsx`: place the strip and hold its height while loading.
 - [x] `recipes/actions.ts`: deleting a recipe also refreshes the plan.
+
+## PR 2
+
+- [x] `lib/meal-reminder.ts` and tests: what one person is told, covering tonight's dinner and tomorrow's breakfast and lunch.
+- [x] `app/api/reminders/meals/route.ts`: works out today, and notifies each person who is cooking.
+- [x] `vercel.json`: run it daily at 4pm Sydney time ([ADR 0017](../../decisions/0017-meal-reminder-schedule.md)).
+- [x] `lib/push.ts`: report whether push is configured, and log failed sends.
+- [x] `settings/notifications.tsx`: say when notifications are not set up, instead of only after a tap.
+- [ ] A human adds the VAPID keys and `CRON_SECRET` to Vercel and redeploys.
 
 ## Risks
 
