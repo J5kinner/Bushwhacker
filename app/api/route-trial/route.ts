@@ -20,21 +20,29 @@ const TRIPS: [string, number[], number[]][] = [
 ];
 let requests = 0;
 
-export async function GET(request: Request) {
-  const query = new URL(request.url).searchParams;
-  const trip = TRIPS[Number(query.get("trip"))];
-  const mode = query.get("mode") === "walking" ? "walking" : "driving";
-  if (!trip) return Response.json({ error: "no such trip" }, { status: 400 });
-  const started = performance.now();
-  const roads = openRoads();
-  if (!roads) return Response.json({ error: "no road data" }, { status: 503 });
-  const at = ([latitude, longitude]: number[]) => ({ latitude, longitude });
-  const route = findRoute(roads, at(trip[1]), at(trip[2]), mode);
-  return Response.json({
-    trip: trip[0], mode, first: requests++ === 0,
-    ms: Math.round(performance.now() - started),
-    km: route.ok ? Math.round(route.metres / 100) / 10 : route.reason,
-    minutes: route.ok ? Math.round(route.seconds / 60) : null,
-    memoryMB: Math.round(process.memoryUsage().rss / 1e6),
-  });
+/** Every trip twice: the first pass has to read the roads, the second does not. */
+export async function GET() {
+  const first = requests++ === 0;
+  const results = [];
+  for (const pass of [1, 2]) {
+    for (const mode of ["driving", "walking"] as const) {
+      for (const [trip, from, to] of TRIPS) {
+        const started = performance.now();
+        const roads = openRoads();
+        if (!roads) return Response.json({ error: "no road data" }, { status: 503 });
+        const at = ([latitude, longitude]: number[]) => ({ latitude, longitude });
+        const route = findRoute(roads, at(from), at(to), mode);
+        if (!route.ok) continue;
+        results.push([
+          pass, mode, trip,
+          Math.round(performance.now() - started),
+          Math.round(route.metres / 100) / 10,
+          Math.round(route.seconds / 60),
+          Math.round(process.memoryUsage().rss / 1e6),
+        ]);
+      }
+    }
+  }
+  for (const result of results) console.log("route-trial", first, JSON.stringify(result));
+  return Response.json({ message: "Done, thank you. You can close this page.", first, results });
 }
