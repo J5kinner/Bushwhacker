@@ -47,7 +47,10 @@ export async function addChore(input: AddChoreInput) {
   if (!title) return;
 
   const householdId = await getHouseholdId();
-  const ownerId = input.nextTurnUserId ?? (await getCurrentUserId());
+  // The owner is only ever a current member of this household.
+  const members = input.nextTurnUserId ? await getHouseholdMembers() : [];
+  const chosen = members.find((m) => m.id === input.nextTurnUserId);
+  const ownerId = chosen?.id ?? (await getCurrentUserId());
   if (!householdId || !ownerId) return;
 
   const ratings = {

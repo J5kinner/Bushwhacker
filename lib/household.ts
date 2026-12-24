@@ -4,22 +4,20 @@ import type { Session } from "next-auth";
 import { getDb, isDbConfigured } from "@/db";
 import { households, users } from "@/db/schema";
 import { auth } from "@/auth";
+import { isAllowedEmail } from "@/lib/allowed-emails";
 
 // The household id never changes once seeded, so remember it for the lifetime
 // of the server instance. Never caches null — an unseeded DB keeps retrying.
 let knownHouseholdId: string | null = null;
 
 /**
- * The current household. HomeSync has exactly one, so we resolve the first (and
- * only) household row. Returns null when the DB is unconfigured or unseeded, so
- * read paths can degrade to an empty state instead of throwing — and so write
- * actions can fail closed by returning early rather than throwing a 500 at the
- * user. Either way the page's SetupNotice explains what is missing.
+ * The only household row, whoever is asking. Private to this file: everything
+ * else goes through getHouseholdId, which checks the session first.
  *
  * Wrapped in React cache() so concurrent queries in one request share a single
  * lookup instead of each paying their own Neon round trip.
  */
-export const getHouseholdId = cache(async (): Promise<string | null> => {
+const findHouseholdId = cache(async (): Promise<string | null> => {
   if (knownHouseholdId) return knownHouseholdId;
   if (!isDbConfigured()) return null;
   const [h] = await getDb()
@@ -28,6 +26,25 @@ export const getHouseholdId = cache(async (): Promise<string | null> => {
     .limit(1);
   if (h?.id) knownHouseholdId = h.id;
   return h?.id ?? null;
+});
+
+/**
+ * The current household, for a signed-in household account only.
+ *
+ * Every read and write of household data starts here, so this check covers them
+ * all even if a request gets past proxy.ts. It reads the session cookie and the
+ * allowlist, so it costs no query.
+ *
+ * Returns null when the caller is not allowed, or when the DB is unconfigured or
+ * unseeded, so read paths can degrade to an empty state instead of throwing —
+ * and so write actions can fail closed by returning early rather than throwing a
+ * 500 at the user. For the setup cases the page's SetupNotice explains what is
+ * missing.
+ */
+export const getHouseholdId = cache(async (): Promise<string | null> => {
+  const session = await auth();
+  if (!isAllowedEmail(session?.user?.email)) return null;
+  return findHouseholdId();
 });
 
 // A member's id never changes once seeded either, and the membership check now
@@ -40,8 +57,8 @@ const knownUserIds = new Map<string, string>();
  * The signed-in user, mapped from the session email to a `users` row.
  * Email comparison is case-insensitive (Gmail normalises case).
  *
- * Null means "signed in, but no matching household member" — the account passed
- * the ALLOWED_EMAILS allowlist yet nobody seeded a row for it. Callers that need
+ * Null means the account is not (or no longer) on the ALLOWED_EMAILS allowlist,
+ * or that it is but nobody seeded a row for it. Callers that need
  * an owner (chores) return early on null instead of throwing.
  *
  * Accepts an already-resolved session for callers that have already called
@@ -52,7 +69,7 @@ export async function getCurrentUserId(
 ): Promise<string | null> {
   const resolvedSession = session !== undefined ? session : await auth();
   const email = resolvedSession?.user?.email?.toLowerCase();
-  if (!email) return null;
+  if (!email || !isAllowedEmail(email)) return null;
   const known = knownUserIds.get(email);
   if (known) return known;
   if (!isDbConfigured()) return null;
@@ -79,7 +96,7 @@ export type SetupIssue = "no-database" | "no-household" | "not-a-member";
  */
 export async function getSetupIssue(): Promise<SetupIssue | null> {
   if (!isDbConfigured()) return "no-database";
-  if (!(await getHouseholdId())) return "no-household";
+  if (!(await findHouseholdId())) return "no-household";
   if (!(await getCurrentUserId())) return "not-a-member";
   return null;
 }
