@@ -1,24 +1,48 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type RefObject } from "react";
 import type { Map as LeafletMap, Marker } from "leaflet";
 // Static, not dynamic. Only Leaflet's JS touches `window` at import time; its
 // stylesheet is a plain CSS import that Next extracts at build time, and
 // `await import()` on a stylesheet is not reliably handled.
 import "leaflet/dist/leaflet.css";
 import type { MemberLocation } from "@/lib/queries";
-import type { Coordinates } from "@/lib/proximity";
+import { distanceBetween, type Coordinates } from "@/lib/proximity";
+import { memberColour, visiblePosition } from "./member-position";
 
-/** Members with a position worth drawing. */
-function plottable(members: MemberLocation[]) {
-  return members.filter(
-    (m) => m.sharing && m.latitude !== null && m.longitude !== null,
-  );
+type Dot = { userId: string; name: string; colour: string; position: Coordinates };
+
+/** Members with a position worth drawing, in list order. */
+function toDots(members: MemberLocation[]): Dot[] {
+  return members.flatMap((m) => {
+    const position = visiblePosition(m);
+    if (!position) return [];
+    return [
+      { userId: m.userId, name: m.name, colour: memberColour(members, m.userId), position },
+    ];
+  });
 }
 
-// One colour per member, by position in the (name-ordered) list, so each person
-// keeps the same pin colour between renders.
-const PIN_COLOURS = ["#10b981", "#6366f1"] as const;
+/** Closer than this, two dots land on top of each other at the opening zoom. */
+const OVERLAP_M = 60;
+const NUDGE_PX = 9;
+
+/**
+ * How far to shift a dot sideways so two people in the same place still read as
+ * two dots. Each moves towards the side it is already on.
+ */
+function nudgeFor(dot: Dot, dots: Dot[]): number {
+  const other = dots.find((d) => d.userId !== dot.userId);
+  if (!other || distanceBetween(dot.position, other.position) > OVERLAP_M) return 0;
+  const gap = dot.position.longitude - other.position.longitude;
+  const isLeft = gap === 0 ? dots.indexOf(dot) === 0 : gap < 0;
+  return isLeft ? -NUDGE_PX : NUDGE_PX;
+}
+
+/** Shown when there is nobody, and no home, to centre on. */
+const SYDNEY: [number, number] = [-33.8688, 151.2093];
+
+const toLatLng = (p: Coordinates): [number, number] => [p.latitude, p.longitude];
 
 /**
  * Both members on an OpenStreetMap base layer.
@@ -31,6 +55,7 @@ const PIN_COLOURS = ["#10b981", "#6366f1"] as const;
  * resolves its PNGs relative to the stylesheet, which bundlers rewrite — the
  * well-known result is invisible or broken-image pins. A CSS dot has no assets
  * to lose, and colour-coding two people reads better than two identical pins.
+ * It also means the dots still show when the tiles fail to load.
  *
  * OSM's tile usage policy allows light use like this and requires the
  * attribution rendered below.
@@ -38,13 +63,20 @@ const PIN_COLOURS = ["#10b981", "#6366f1"] as const;
 export function LocationMap({
   members,
   home,
+  recentreCount,
+  cardRef,
 }: {
   members: MemberLocation[];
   home: Coordinates | null;
+  /** Goes up by one each time the map should fit everyone again. */
+  recentreCount: number;
+  /** The card over the bottom of the map, measured so no dot sits under it. */
+  cardRef: RefObject<HTMLElement | null>;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<LeafletMap | null>(null);
   const markersRef = useRef<Marker[]>([]);
+  const fittedRef = useRef<string | null>(null);
 
   // Read inside the effect so `members` itself need not be a dependency — a new
   // array identity on every poll would redraw the markers each render. Synced
@@ -59,11 +91,18 @@ export function LocationMap({
     homeRef.current = home;
   }, [members, home]);
 
-  // A primitive dependency, so the effect re-runs only when a position actually
-  // changes.
-  const signature = plottable(members)
-    .map((m) => `${m.userId}:${m.latitude},${m.longitude}`)
-    .join("|") + (home ? `|home:${home.latitude},${home.longitude}` : "");
+  // Primitive dependencies, so the effect re-runs only when something visible
+  // actually changes.
+  const dots = toDots(members);
+  const signature =
+    dots
+      .map((d) => `${d.userId}:${d.position.latitude},${d.position.longitude}`)
+      .join("|") + (home ? `|home:${home.latitude},${home.longitude}` : "");
+
+  // The map moves by itself only when this changes: a different set of people,
+  // or a tap on recentre. A new position moves the dot and leaves the map where
+  // you put it.
+  const fitKey = `${dots.map((d) => d.userId).join("|")}#${recentreCount}`;
 
   useEffect(() => {
     let cancelled = false;
@@ -74,13 +113,14 @@ export function LocationMap({
 
       if (!mapRef.current) {
         mapRef.current = L.map(containerRef.current, {
-          // A two-person map is read, not explored. Dragging still works.
+          // Pinching zooms; buttons would only crowd a phone screen.
           zoomControl: false,
           attributionControl: false,
         });
         L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
           maxZoom: 19,
         }).addTo(mapRef.current);
+        fittedRef.current = null;
       }
       const map = mapRef.current;
 
@@ -89,8 +129,8 @@ export function LocationMap({
 
       const homePoint = homeRef.current;
       if (homePoint) {
-        // A house, drawn in CSS like the member pins so there are no assets to lose.
-        const marker = L.marker([homePoint.latitude, homePoint.longitude], {
+        // A house, drawn in CSS like the member dots so there are no assets to lose.
+        const marker = L.marker(toLatLng(homePoint), {
           icon: L.divIcon({
             className: "",
             html: `<span style="display:flex;align-items:center;justify-content:center;width:22px;height:22px;border-radius:6px;background:#f59e0b;color:#fff;font-size:13px;line-height:1;box-shadow:0 0 0 3px rgba(255,255,255,0.9),0 1px 3px rgba(0,0,0,0.4)" aria-hidden="true">&#8962;</span>`,
@@ -100,51 +140,54 @@ export function LocationMap({
           zIndexOffset: -100,
         })
           .addTo(map)
-          .bindTooltip("Home", { permanent: true, direction: "bottom" });
+          // To the side: the names take the space above and below a dot at home.
+          .bindTooltip("Home", { permanent: true, direction: "right", offset: [18, 0] });
         markersRef.current.push(marker);
       }
 
-      const current = plottable(membersRef.current);
-      if (current.length === 0 && homePoint) {
-        map.setView([homePoint.latitude, homePoint.longitude], 14);
-        return;
-      }
-      if (current.length === 0) {
-        // Nothing to show: a wide view beats an empty grey square.
-        map.setView([-37.8136, 144.9631], 9);
-        return;
-      }
-
-      current.forEach((member, i) => {
-        const colour = PIN_COLOURS[i % PIN_COLOURS.length];
-        const marker = L.marker([member.latitude!, member.longitude!], {
+      const current = toDots(membersRef.current);
+      current.forEach((dot, i) => {
+        const marker = L.marker(toLatLng(dot.position), {
           icon: L.divIcon({
             className: "", // Suppress Leaflet's default divIcon chrome.
-            html: `<span style="display:block;width:14px;height:14px;border-radius:9999px;background:${colour};box-shadow:0 0 0 3px rgba(255,255,255,0.9),0 1px 3px rgba(0,0,0,0.4)"></span>`,
+            html: `<span style="display:block;width:14px;height:14px;border-radius:9999px;background:${dot.colour};box-shadow:0 0 0 3px rgba(255,255,255,0.9),0 1px 3px rgba(0,0,0,0.4)"></span>`,
             iconSize: [14, 14],
-            iconAnchor: [7, 7],
+            iconAnchor: [7 - nudgeFor(dot, current), 7],
           }),
         })
           .addTo(map)
-          .bindTooltip(member.name, { permanent: true, direction: "top" });
+          // One above and one below, so the names never cover each other.
+          .bindTooltip(dot.name, {
+            permanent: true,
+            direction: i === 0 ? "top" : "bottom",
+            offset: [nudgeFor(dot, current), i === 0 ? -8 : 8],
+          });
         markersRef.current.push(marker);
       });
 
-      if (current.length === 1) {
-        map.setView([current[0].latitude!, current[0].longitude!], 14);
-      } else {
-        map.fitBounds(
-          current.map((m) => [m.latitude!, m.longitude!] as [number, number]),
-          { padding: [40, 40], maxZoom: 15 },
-        );
+      if (fittedRef.current === fitKey) return;
+      fittedRef.current = fitKey;
+
+      const points = current.map((dot) => toLatLng(dot.position));
+      if (points.length === 0 && homePoint) points.push(toLatLng(homePoint));
+      if (points.length === 0) {
+        // Nothing to show: a wide view beats an empty grey square.
+        map.setView(SYDNEY, 9);
+        return;
       }
+      map.fitBounds(points, {
+        paddingTopLeft: [48, 72],
+        paddingBottomRight: [48, (cardRef.current?.offsetHeight ?? 0) + 48],
+        maxZoom: points.length === 1 ? 14 : 15,
+        animate: !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+      });
     }
 
     void draw();
     return () => {
       cancelled = true;
     };
-  }, [signature]);
+  }, [signature, fitKey, cardRef]);
 
   // Tear the map down only on unmount; the effect above reuses it otherwise.
   useEffect(
@@ -156,19 +199,20 @@ export function LocationMap({
   );
 
   return (
-    <div>
+    <>
       {/*
         Hidden from assistive technology on purpose: a pane of tiles conveys
-        nothing without sight, and the detail rows below carry the same
-        information as text. Labelling this as an image would promise a
-        description that a tile grid cannot give.
+        nothing without sight, and the card carries the same information as
+        text. Labelling this as an image would promise a description that a tile
+        grid cannot give. Isolated so Leaflet's layers stay under the card.
       */}
       <div
         ref={containerRef}
         aria-hidden="true"
-        className="h-64 w-full overflow-hidden rounded-lg border border-black/10 bg-black/5 dark:border-white/15 dark:bg-white/5"
+        className="absolute inset-0 isolate bg-black/5 dark:bg-white/5"
       />
-      <p className="mt-1 text-right text-xs text-zinc-500">
+      {/* The tiles are light in both themes, so this is too. */}
+      <p className="absolute left-0 top-[env(safe-area-inset-top)] z-10 rounded-br-md bg-white/80 px-2 py-1 text-xs text-zinc-700">
         ©{" "}
         <a
           href="https://www.openstreetmap.org/copyright"
@@ -180,6 +224,6 @@ export function LocationMap({
         </a>{" "}
         contributors
       </p>
-    </div>
+    </>
   );
 }

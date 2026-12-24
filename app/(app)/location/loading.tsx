@@ -1,8 +1,10 @@
+import { LocationFrame } from "./location-frame";
+
 export default function Loading() {
   return (
-    <div className="space-y-6">
-      <div className="h-8 w-32 animate-pulse rounded bg-black/5 dark:bg-white/10" />
-      <div className="h-64 animate-pulse rounded-lg bg-black/5 dark:bg-white/10" />
-    </div>
+    <LocationFrame>
+      <div className="flex-1 animate-pulse bg-black/5 dark:bg-white/10" />
+      <div className="h-40 shrink-0 bg-background" />
+    </LocationFrame>
   );
 }

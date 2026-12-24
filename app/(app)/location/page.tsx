@@ -1,6 +1,7 @@
 import { getHomeLocation, getMemberLocations } from "@/lib/queries";
 import { getSetupIssue, getCurrentUserId } from "@/lib/household";
 import { SetupNotice } from "@/components/db-notice";
+import { LocationFrame } from "./location-frame";
 import { LocationView } from "./location-view";
 
 export default async function LocationPage() {
@@ -12,10 +13,14 @@ export default async function LocationPage() {
   ]);
 
   return (
-    <div className="space-y-6">
-      <h1 className="text-2xl font-semibold tracking-tight">Location</h1>
-      {setupIssue && <SetupNotice issue={setupIssue} />}
+    <LocationFrame>
+      <h1 className="sr-only">Location</h1>
+      {setupIssue && (
+        <div className="px-4 pt-4">
+          <SetupNotice issue={setupIssue} />
+        </div>
+      )}
       <LocationView members={members} home={home} currentUserId={currentUserId} />
-    </div>
+    </LocationFrame>
   );
 }
