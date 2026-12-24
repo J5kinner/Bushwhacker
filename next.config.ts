@@ -14,6 +14,8 @@ const nextConfig: NextConfig = {
     silently making a route dynamic.
   */
   cacheComponents: true,
+  // Read by path when a route is worked out, so the bundler cannot spot it itself.
+  outputFileTracingIncludes: { "/api/route-trial": ["./data/roads.bin"] },
 };
 
 export default nextConfig;
