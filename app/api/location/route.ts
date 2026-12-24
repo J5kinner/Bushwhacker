@@ -1,6 +1,7 @@
 import { eq, sql } from "drizzle-orm";
 import { getDb, isDbConfigured } from "@/db";
 import { users, userLocations } from "@/db/schema";
+import { isAllowedEmail } from "@/lib/allowed-emails";
 import { parseOwnTracksLocation } from "@/lib/owntracks";
 
 /**
@@ -68,6 +69,7 @@ export async function POST(request: Request) {
   const [member] = await getDb()
     .select({
       id: users.id,
+      email: users.email,
       householdId: users.householdId,
       sharing: users.locationSharing,
     })
@@ -75,7 +77,8 @@ export async function POST(request: Request) {
     .where(eq(users.locationToken, token))
     .limit(1);
 
-  if (!member) {
+  // A token outlives a session, so an account taken off the allowlist is refused here too.
+  if (!member || !isAllowedEmail(member.email)) {
     return Response.json({ error: "Unauthorised." }, { status: 401 });
   }
 
