@@ -16,6 +16,22 @@ export type RouteLine = { mode: TravelMode; points: [number, number][] };
 
 type Dot = { userId: string; name: string; colour: string; position: Coordinates };
 
+/**
+ * OpenStreetMap only serves light tiles, so dark mode inverts them, and turns the
+ * hues back so water stays blue and parks stay green. Only the tiles: the dots and
+ * the route keep their own colours. The `!`s beat Leaflet's stylesheet.
+ */
+const DARK_MAP = [
+  "dark:bg-zinc-900!",
+  "dark:[&_.leaflet-tile-pane]:[filter:invert(1)_hue-rotate(180deg)_brightness(0.95)_contrast(0.9)]",
+  "dark:[&_.leaflet-tooltip]:border-zinc-700!",
+  "dark:[&_.leaflet-tooltip]:bg-zinc-800!",
+  "dark:[&_.leaflet-tooltip]:text-zinc-100!",
+  "dark:[&_.leaflet-tooltip-top]:before:border-t-zinc-800!",
+  "dark:[&_.leaflet-tooltip-bottom]:before:border-b-zinc-800!",
+  "dark:[&_.leaflet-tooltip-right]:before:border-r-zinc-800!",
+].join(" ");
+
 /** Members with a position worth drawing, in list order. */
 function toDots(members: MemberLocation[]): Dot[] {
   return members.flatMap((m) => {
@@ -281,10 +297,9 @@ export function LocationMap({
       <div
         ref={containerRef}
         aria-hidden="true"
-        className="absolute inset-0 isolate bg-black/5 dark:bg-white/5"
+        className={`absolute inset-0 isolate bg-black/5 ${DARK_MAP}`}
       />
-      {/* The tiles are light in both themes, so this is too. */}
-      <p className="absolute left-0 top-[env(safe-area-inset-top)] z-10 rounded-br-md bg-white/80 px-2 py-1 text-xs text-zinc-700">
+      <p className="absolute left-0 top-[env(safe-area-inset-top)] z-10 rounded-br-md bg-white/80 px-2 py-1 text-xs text-zinc-700 dark:bg-zinc-900/80 dark:text-zinc-300">
         ©{" "}
         <a
           href="https://www.openstreetmap.org/copyright"
