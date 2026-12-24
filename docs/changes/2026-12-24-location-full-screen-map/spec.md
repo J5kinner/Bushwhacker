@@ -13,7 +13,7 @@ A card sits over the bottom of it and has four states:
 | Glance | The other person's dot colour, name, home status, age of position and battery, with "Directions" and, from PR 3, "Show route" |
 | Details | Glance, plus accuracy, your own row, the sharing switch and the existing proximity meter |
 | Directions | "Apple Maps", "Google Maps" and "Cancel" |
-| Route (PR 3) | Drive/Walk toggle, time, distance, "Hide route" and "Directions" |
+| Route (PR 3) | Drive/Walk toggle, time, distance, age of their position, "Hide route" and "Directions" |
 
 - The handle is a button with `aria-expanded` that switches between Glance and Details.
 - If your own sharing is off, Glance says so, because the switch is now one tap away.
