@@ -1,5 +1,6 @@
 // TEMPORARY: times fixed trips between public landmarks on a Vercel preview.
 // Removed once the results are recorded in ADR 0018.
+import { connection } from "next/server";
 import { openRoads } from "@/lib/road-data";
 import { findRoute } from "@/lib/routing";
 
@@ -22,6 +23,7 @@ let requests = 0;
 
 /** Every trip twice: the first pass has to read the roads, the second does not. */
 export async function GET() {
+  await connection(); // run on each visit, not once during the build
   const first = requests++ === 0;
   const results = [];
   for (const pass of [1, 2]) {
