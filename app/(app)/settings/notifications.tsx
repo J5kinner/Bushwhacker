@@ -128,6 +128,16 @@ export function NotificationsSettings() {
     return <p className="text-sm text-zinc-500">Add HomeSync to your Home Screen first.</p>;
   }
 
+  // Said up front, not after a tap: permission may still be granted from before,
+  // and "Enabled" would then be untrue.
+  if (!process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY) {
+    return (
+      <p className="text-sm text-zinc-500">
+        Notifications aren&apos;t set up on this deployment yet.
+      </p>
+    );
+  }
+
   const enabled = justEnabled || permission === "granted";
 
   return (
