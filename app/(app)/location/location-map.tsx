@@ -186,7 +186,14 @@ export function LocationMap({
       }
 
       const current = toDots(membersRef.current);
-      current.forEach((dot, i) => {
+      // The name goes on the side away from the other person, so when the map is
+      // zoomed out it covers neither the other name nor the other dot.
+      const northernmost = current.reduce<Dot | null>(
+        (best, dot) => (best && best.position.latitude >= dot.position.latitude ? best : dot),
+        null,
+      );
+      current.forEach((dot) => {
+        const above = dot === northernmost;
         const marker = L.marker(toLatLng(dot.position), {
           icon: L.divIcon({
             className: "", // Suppress Leaflet's default divIcon chrome.
@@ -196,11 +203,10 @@ export function LocationMap({
           }),
         })
           .addTo(map)
-          // One above and one below, so the names never cover each other.
           .bindTooltip(dot.name, {
             permanent: true,
-            direction: i === 0 ? "top" : "bottom",
-            offset: [nudgeFor(dot, current), i === 0 ? -8 : 8],
+            direction: above ? "top" : "bottom",
+            offset: [nudgeFor(dot, current), above ? -8 : 8],
           });
         markersRef.current.push(marker);
       });

@@ -30,7 +30,7 @@ A card sits over the bottom of it and has four states:
 - Colour now follows the member's place in the full member list, so it does not change when the other person stops sharing.
 - Old dots are not faded; the card gives the age.
   The proximity meter used to grey out old readings, and that was dropped because nearly every reading was old.
-- When you are both in the same place, the dots are nudged apart so both can be seen, and the names sit above and below.
+- When you are both in the same place, the dots are nudged apart so both can be seen, and the more northern name sits above its dot and the other below.
 - The map fits both people when it opens and when the set of people shown changes.
   A new position moves the dot without moving the map.
   The recentre button fits everyone again.
