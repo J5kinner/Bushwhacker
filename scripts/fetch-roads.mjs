@@ -12,8 +12,8 @@ import { dirname } from "node:path";
 import { get } from "@vercel/blob";
 
 // Change both when the roads are rebuilt; see the README.
-const PATHNAME = "roads/nsw-2026-12-23-cf0c1382cab9.bin";
-const SHA256 = "cf0c1382cab956cdd8cf3b8400986a7e63caaf05cdb6d8874a7bc9704db0382a";
+const PATHNAME = "roads/nsw-2026-12-23-b0fe828d81ce.bin";
+const SHA256 = "b0fe828d81cedd7bfa487039142fbe0ec9a92cb4376650762e3d029df5a0595a";
 
 const TARGET = "data/roads.bin";
 // Vercel keeps this folder between builds, so most builds download nothing.

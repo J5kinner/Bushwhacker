@@ -67,8 +67,10 @@ Walking routes differ more in which footpaths they use, and one check led to kee
 
 After review, the road data was rebuilt to close permit-only and similar roads, and to stop drives starting or ending on roads that bollards or turn bans cut off.
 All the test drives were unchanged.
-Of about 900 random drives between the CBD and places within 2 km of a road, the only failures left were to and from Cockatoo Island, which has no road to it.
-The Vercel timings above were taken with the file before this rebuild, which is the same size and gave the same local timings.
+Indoor station passages were added for walkers, because parts of Central Station had no way out without them.
+About 1,300 random drives between the CBD and places within 2 km of a road all found a route.
+Someone in a larger cut-off group of roads, such as on an island, can still get no route.
+The Vercel timings above were taken with the file before these rebuilds, which is the same size and gave the same local timings.
 
 A route ends at the nearest usable road, up to 2 km from the person, so each route also reports that gap.
 

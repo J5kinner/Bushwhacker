@@ -236,3 +236,10 @@ test("an ordinary dead end can still be reached and left", () => {
   assert.equal(trace(findRoute(pack, place(0.5, 0), place(1, 2), "driving")).split(" ").at(-1), "1,2");
   assert.equal(trace(findRoute(pack, place(1, 2), place(0.5, 0), "driving")).split(" ")[0], "1,2");
 });
+
+test("a few streets joined to nothing else are passed over for the nearest real road", () => {
+  const cutOff = [street("0,3 1,3"), street("1,3 1,4"), street("1,4 0,3")];
+  const { pack } = town([...BLOCK, ...cutOff], { minNetwork: 3 });
+  const route = findRoute(pack, place(0.5, 0), place(0.6, 3), "driving");
+  assert.equal(trace(route).split(" ").at(-1), "0.6,1");
+});

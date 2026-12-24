@@ -25,8 +25,10 @@ test("walkers are kept off highways and cars off footpaths", () => {
   assert.equal(roadUse({ highway: "trunk", sidewalk: "left" })!.foot, true);
   assert.equal(roadUse({ highway: "trunk", foot: "yes" })!.foot, true);
   assert.equal(roadUse({ highway: "motorway" })!.foot, false);
-  const path = roadUse({ highway: "footway" })!;
-  assert.deepEqual([path.carForward, path.foot], [false, true]);
+  for (const highway of ["footway", "corridor"]) {
+    const path = roadUse({ highway })!;
+    assert.deepEqual([path.carForward, path.foot], [false, true], highway);
+  }
 });
 
 test("private roads are closed, and the most specific tag wins", () => {

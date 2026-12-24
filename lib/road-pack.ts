@@ -24,7 +24,7 @@ export type ModeFlag = typeof CAR | typeof FOOT;
 export const SIGNALS = 1;
 export const NO_CARS = 2;
 
-/** Networks with fewer paths or roads than this are cut-off fragments nobody can route out of. */
+/** Networks with fewer points than this are cut-off fragments nobody can route out of. */
 const MIN_NETWORK = 40;
 /** Longer stretches are cut, so a road is always stored near where it runs. */
 const MAX_STRETCH_M = 4_000;
@@ -246,7 +246,8 @@ function trimDrives(
     if (grouped[order[i]]) continue;
     const group = flood([order[i]], true, grouped);
     const root = rootOf(startOf(order[i]));
-    if (group.length >= minNetwork && group.length > (largest.get(root)?.length ?? 0)) {
+    // A two-way road is in the group twice, once per direction.
+    if (group.length >= minNetwork * 2 && group.length > (largest.get(root)?.length ?? 0)) {
       largest.set(root, group);
     }
   }

@@ -36,7 +36,7 @@ const CAR_CLASSES: Record<string, { limit: number; factor: number; main: boolean
   track: { limit: 30, factor: 0.7, main: false },
 };
 
-const FOOT_ONLY = new Set(["footway", "path", "pedestrian", "steps", "cycleway", "bridleway"]);
+const FOOT_ONLY = new Set(["corridor", "footway", "path", "pedestrian", "steps", "cycleway", "bridleway"]);
 /** Highways are no place to walk unless a footpath, or permission, is mapped. */
 const NO_FOOT_BY_DEFAULT = new Set(["motorway", "motorway_link", "trunk", "trunk_link"]);
 const FOOTPATHS = new Set(["both", "left", "right", "yes"]);
