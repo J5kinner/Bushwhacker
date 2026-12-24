@@ -1,6 +1,6 @@
 # 0018. Calculate routes ourselves instead of using a routing service
 
-- **Status:** Proposed; passed locally, still to be measured on Vercel
+- **Status:** Accepted; the trial passed on Vercel
 - **Date:** 2026-12-24
 
 ## Context
@@ -42,14 +42,19 @@ Rejected:
 
 ## Trial results
 
-Measured on 2026-12-24 on a Mac (Node 26), using Geofabrik's NSW extract of 2026-12-23.
+Measured on 2026-12-24 on a Vercel preview (Hobby plan, Sydney) and on a Mac (Node 26), using Geofabrik's NSW extract of 2026-12-23.
 
-| Measure | Result |
-| --- | --- |
-| Road data for NSW and the ACT | 53 MB, from a 274 MB extract, built in 20 seconds |
-| First route in a new process | 0.02 to 0.4 seconds |
-| Same route again | under 0.2 seconds |
-| Memory | about 130 to 500 MB |
+| Measure | Vercel | Mac |
+| --- | --- | --- |
+| First route in a new process | 0.5 seconds | 0.02 to 0.4 seconds |
+| Ten test drives, once started | 0.01 to 0.7 seconds | under 0.2 seconds |
+| Longest drive tried, Sydney to Broken Hill | 1.1 seconds, then 0.7 | 0.2 seconds |
+| Memory after one route | about 250 MB | about 130 to 500 MB |
+| Memory after every test route in one process | about 800 MB | about 850 MB |
+
+The road data for NSW and the ACT is 53 MB, built in 20 seconds from a 274 MB extract.
+The Vercel figures come from one visit to a temporary page, so there is only one true first route, and they leave out the time Vercel takes to start the function.
+Memory grows as more roads are read and is never released, but stayed well under the 2 GB limit.
 
 Ten drives were compared with OSRM, an independent router using the same map.
 Eight followed 84% or more of the same roads, with times within 3 minutes on seven of them and 5 minutes on the other.

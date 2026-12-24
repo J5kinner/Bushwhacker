@@ -36,9 +36,9 @@ None of them changes the database.
   Read only the squares the search reaches.
   Test on a small made-up road network, including routes that cross squares, one-way streets, banned turns, no route and outside NSW.
 - [x] Measure size, memory, first-route time and later-route time locally.
-- [ ] Repeat the timings on a Vercel preview.
+- [x] Repeat the timings on a Vercel preview.
 - [x] Compare ten real trips, driving and walking, with an independent router (OSRM): seven around Sydney, one each in the Blue Mountains and on the Central Coast, and one long regional drive.
-- [ ] Decide where the road data is kept, and record the results in [ADR 0018](../../decisions/0018-calculate-routes-ourselves.md).
+- [x] Decide where the road data is kept (a private Vercel Blob store, copied in at build time), and record the results in [ADR 0018](../../decisions/0018-calculate-routes-ourselves.md).
 
 **Pass mark:** the first route takes under 5 seconds and later ones under 1 second, it stays within the free Vercel plan, and all ten routes are sensible and legal to drive or walk.
 If NSW misses, repeat the trial with Sydney, the Blue Mountains and the Central Coast alone.
@@ -51,7 +51,8 @@ If that misses too, stop here and keep Directions.
 - [ ] `location/location-map.tsx`: draw the line beneath the dots, remove it, and fit it when it first appears.
 - [ ] `location/location-view.tsx` and `location-card.tsx`: hold the route state.
 - [ ] `lib/directions.ts`: add the travel mode to both links.
-- [ ] `README.md`: how to rebuild the road data.
+- [x] `README.md`: how to rebuild the road data (done in PR 2).
+- [ ] `next.config.ts`: bundle `data/roads.bin` with the Location route through `outputFileTracingIncludes`, or it will be missing on Vercel.
 
 ## Risks
 
