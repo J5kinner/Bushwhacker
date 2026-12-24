@@ -1,12 +1,15 @@
 "use client";
 
-import { useEffect, useRef, useState, useTransition } from "react";
+import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { LocateFixed } from "lucide-react";
 import type { MemberLocation } from "@/lib/queries";
 import type { Coordinates } from "@/lib/proximity";
-import { setLocationSharing, recordMyLocation } from "./actions";
+import { hasMoved, type MemberRoute, type NoMemberRoute, type TravelMode } from "@/lib/member-route";
+import { getRoute, setLocationSharing, recordMyLocation } from "./actions";
 import { LocationCard, type CardPanel } from "./location-card";
 import { LocationMap } from "./location-map";
+import { visiblePosition } from "./member-position";
+import type { RouteState } from "./route-panel";
 
 /** The map filling the screen, with one card over the bottom of it. */
 export function LocationView({
@@ -24,6 +27,27 @@ export function LocationView({
   const [panel, setPanel] = useState<CardPanel>("glance");
   const [recentreCount, setRecentreCount] = useState(0);
   const cardRef = useRef<HTMLElement>(null);
+
+  const other = members.find((m) => m.userId !== currentUserId) ?? null;
+  const from = me && visiblePosition(me);
+  const to = other && visiblePosition(other);
+  const canRoute = Boolean(from && to);
+
+  const [route, setRoute] = useState<RouteState | null>(null);
+  // Counts requests, so a late reply to an earlier one is ignored.
+  const requestRef = useRef(0);
+  const fittedRouteRef = useRef(false);
+
+  // Off means off: a route goes as soon as either position does.
+  if (route && !canRoute) setRoute(null);
+
+  const result = route?.result;
+  const line = useMemo(
+    () => (route && result?.ok ? { mode: route.mode, points: result.points } : null),
+    // `mode` never changes without `result` being cleared first.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [result],
+  );
 
   /*
     Post one fresh fix for yourself while you are looking at the map.
@@ -69,6 +93,35 @@ export function LocationView({
     });
   }
 
+  async function requestRoute(mode: TravelMode) {
+    const request = ++requestRef.current;
+    setRoute({ mode, result: null });
+    let reply: MemberRoute | NoMemberRoute;
+    try {
+      reply = await getRoute(mode);
+    } catch {
+      reply = { ok: false, reason: "unavailable" };
+    }
+    if (request !== requestRef.current) return;
+    setRoute({ mode, result: reply });
+    // Fit the line the first time only: after that the map stays where you put it.
+    if (reply.ok && !fittedRouteRef.current) {
+      fittedRouteRef.current = true;
+      setRecentreCount((count) => count + 1);
+    }
+  }
+
+  function showRoute() {
+    fittedRouteRef.current = false;
+    setPanel("glance");
+    void requestRoute("driving");
+  }
+
+  function hideRoute() {
+    requestRef.current++;
+    setRoute(null);
+  }
+
   // Close the card first, so the dots are fitted into the space that is left.
   function recentre() {
     setPanel("glance");
@@ -80,6 +133,7 @@ export function LocationView({
       <LocationMap
         members={members}
         home={home}
+        route={line}
         recentreCount={recentreCount}
         cardRef={cardRef}
       />
@@ -97,6 +151,15 @@ export function LocationView({
         home={home}
         panel={panel}
         onPanelChange={setPanel}
+        route={route}
+        canRoute={canRoute}
+        routeMoved={Boolean(result?.ok && from && to && hasMoved(result, from, to))}
+        onShowRoute={showRoute}
+        onHideRoute={hideRoute}
+        onRouteMode={(mode) => {
+          if (mode !== route?.mode) void requestRoute(mode);
+        }}
+        onRefreshRoute={() => void requestRoute(route?.mode ?? "driving")}
         sharingPending={pending}
         sharingError={error}
         onToggleSharing={toggle}

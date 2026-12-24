@@ -9,14 +9,17 @@ import {
   ExternalLink,
   MapPin,
   Navigation,
+  Route as RouteIcon,
 } from "lucide-react";
 import type { MemberLocation } from "@/lib/queries";
 import { homeStatus, describeHomeStatus } from "@/lib/home";
 import type { Coordinates } from "@/lib/proximity";
 import { appleMapsUrl, googleMapsUrl } from "@/lib/directions";
 import { relativeAge } from "@/lib/relative-age";
+import type { TravelMode } from "@/lib/member-route";
 import { memberColour, visiblePosition } from "./member-position";
 import { ProximityMeter } from "./proximity-meter";
+import { RoutePanel, type RouteState } from "./route-panel";
 
 export type CardPanel = "glance" | "details" | "directions";
 
@@ -170,10 +173,13 @@ const MAPS_LINK_CLASS =
 function DirectionsPanel({
   member,
   destination,
+  mode,
   onClose,
 }: {
   member: MemberLocation;
   destination: Coordinates;
+  /** How the route on show travels, or undefined to let the maps app choose. */
+  mode: TravelMode | undefined;
   onClose: () => void;
 }) {
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -199,7 +205,7 @@ function DirectionsPanel({
       )}
       <div className="mt-3 grid gap-2">
         <a
-          href={appleMapsUrl(destination)}
+          href={appleMapsUrl(destination, mode)}
           target="_blank"
           rel="noreferrer"
           className={MAPS_LINK_CLASS}
@@ -207,7 +213,7 @@ function DirectionsPanel({
           Apple Maps <ExternalLink className="size-4" aria-hidden />
         </a>
         <a
-          href={googleMapsUrl(destination)}
+          href={googleMapsUrl(destination, mode)}
           target="_blank"
           rel="noreferrer"
           className={MAPS_LINK_CLASS}
@@ -233,6 +239,13 @@ export function LocationCard({
   home,
   panel,
   onPanelChange,
+  route,
+  canRoute,
+  routeMoved,
+  onShowRoute,
+  onHideRoute,
+  onRouteMode,
+  onRefreshRoute,
   sharingPending,
   sharingError,
   onToggleSharing,
@@ -243,6 +256,14 @@ export function LocationCard({
   home: Coordinates | null;
   panel: CardPanel;
   onPanelChange: (panel: CardPanel) => void;
+  /** The route on show, or null when there is none. */
+  route: RouteState | null;
+  canRoute: boolean;
+  routeMoved: boolean;
+  onShowRoute: () => void;
+  onHideRoute: () => void;
+  onRouteMode: (mode: TravelMode) => void;
+  onRefreshRoute: () => void;
   sharingPending: boolean;
   sharingError: string | null;
   onToggleSharing: () => void;
@@ -285,11 +306,20 @@ export function LocationCard({
           <DirectionsPanel
             member={other}
             destination={destination}
+            mode={route?.mode}
             onClose={closeDirections}
           />
         ) : (
           <>
-            {other ? (
+            {other && route && shown === "glance" ? (
+              <RoutePanel
+                name={other.name}
+                route={route}
+                moved={routeMoved}
+                onModeChange={onRouteMode}
+                onRefresh={onRefreshRoute}
+              />
+            ) : other ? (
               <MemberSummary
                 member={other}
                 colour={memberColour(members, other.userId)}
@@ -303,13 +333,24 @@ export function LocationCard({
             )}
 
             {destination && (
-              <button
-                onClick={() => onPanelChange("directions")}
-                className="flex min-h-12 w-full items-center justify-center gap-2 rounded-lg bg-primary text-base font-medium text-primary-foreground"
-              >
-                <Navigation className="size-4" aria-hidden />
-                Directions
-              </button>
+              <div className="flex gap-2">
+                {canRoute && (
+                  <button
+                    onClick={route ? onHideRoute : onShowRoute}
+                    className="flex min-h-12 flex-1 items-center justify-center gap-2 rounded-lg border border-black/10 text-base font-medium dark:border-white/15"
+                  >
+                    <RouteIcon className="size-4" aria-hidden />
+                    {route ? "Hide route" : "Show route"}
+                  </button>
+                )}
+                <button
+                  onClick={() => onPanelChange("directions")}
+                  className="flex min-h-12 flex-1 items-center justify-center gap-2 rounded-lg bg-primary text-base font-medium text-primary-foreground"
+                >
+                  <Navigation className="size-4" aria-hidden />
+                  Directions
+                </button>
+              </div>
             )}
 
             {shown === "glance" && me && !me.sharing && (

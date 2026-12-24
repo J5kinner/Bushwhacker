@@ -1,14 +1,18 @@
 "use client";
 
 import { useEffect, useRef, type RefObject } from "react";
-import type { Map as LeafletMap, Marker } from "leaflet";
+import type { LayerGroup, Map as LeafletMap, Marker } from "leaflet";
 // Static, not dynamic. Only Leaflet's JS touches `window` at import time; its
 // stylesheet is a plain CSS import that Next extracts at build time, and
 // `await import()` on a stylesheet is not reliably handled.
 import "leaflet/dist/leaflet.css";
 import type { MemberLocation } from "@/lib/queries";
 import { distanceBetween, type Coordinates } from "@/lib/proximity";
+import type { TravelMode } from "@/lib/member-route";
 import { memberColour, visiblePosition } from "./member-position";
+
+/** A route to draw. Must keep its identity between renders, or it is redrawn. */
+export type RouteLine = { mode: TravelMode; points: [number, number][] };
 
 type Dot = { userId: string; name: string; colour: string; position: Coordinates };
 
@@ -63,12 +67,14 @@ const toLatLng = (p: Coordinates): [number, number] => [p.latitude, p.longitude]
 export function LocationMap({
   members,
   home,
+  route,
   recentreCount,
   cardRef,
 }: {
   members: MemberLocation[];
   home: Coordinates | null;
-  /** Goes up by one each time the map should fit everyone again. */
+  route: RouteLine | null;
+  /** Goes up by one each time the map should fit everyone, and any route, again. */
   recentreCount: number;
   /** The card over the bottom of the map, measured so no dot sits under it. */
   cardRef: RefObject<HTMLElement | null>;
@@ -76,6 +82,7 @@ export function LocationMap({
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<LeafletMap | null>(null);
   const markersRef = useRef<Marker[]>([]);
+  const lineRef = useRef<LayerGroup | null>(null);
   const fittedRef = useRef<string | null>(null);
 
   // Read inside the effect so `members` itself need not be a dependency — a new
@@ -165,10 +172,24 @@ export function LocationMap({
         markersRef.current.push(marker);
       });
 
+      // Leaflet keeps lines on a layer below the markers, so the dots stay on top.
+      lineRef.current?.remove();
+      lineRef.current = null;
+      if (route) {
+        // Dotted for walking, so the difference does not rely on colour. The
+        // white edge keeps the line clear of the roads drawn on the map.
+        const dashArray = route.mode === "walking" ? "1 11" : undefined;
+        lineRef.current = L.layerGroup([
+          L.polyline(route.points, { color: "#fff", weight: 10, dashArray, interactive: false }),
+          L.polyline(route.points, { color: "#1d4ed8", weight: 6, dashArray, interactive: false }),
+        ]).addTo(map);
+      }
+
       if (fittedRef.current === fitKey) return;
       fittedRef.current = fitKey;
 
       const points = current.map((dot) => toLatLng(dot.position));
+      if (route) points.push(...route.points);
       if (points.length === 0 && homePoint) points.push(toLatLng(homePoint));
       if (points.length === 0) {
         // Nothing to show: a wide view beats an empty grey square.
@@ -187,7 +208,7 @@ export function LocationMap({
     return () => {
       cancelled = true;
     };
-  }, [signature, fitKey, cardRef]);
+  }, [signature, fitKey, cardRef, route]);
 
   // Tear the map down only on unmount; the effect above reuses it otherwise.
   useEffect(

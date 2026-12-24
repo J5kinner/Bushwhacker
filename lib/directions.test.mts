@@ -22,3 +22,8 @@ test("a tiny coordinate is never written in exponent form", () => {
   const url = googleMapsUrl({ latitude: 0.0000001, longitude: 151 });
   assert.equal(new URL(url).searchParams.get("destination"), "0.000000,151.000000");
 });
+
+test("both links carry how you are travelling, when it is known", () => {
+  assert.equal(new URL(googleMapsUrl(SYDNEY, "walking")).searchParams.get("travelmode"), "walking");
+  assert.equal(new URL(appleMapsUrl(SYDNEY, "driving")).searchParams.get("mode"), "driving");
+});
