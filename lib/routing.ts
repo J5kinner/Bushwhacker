@@ -20,6 +20,8 @@ export interface Route {
   points: [number, number][];
   metres: number;
   seconds: number;
+  /** Straight-line metres from each person to the route, not counted in `metres`. */
+  gaps: { from: number; to: number };
 }
 export type NoRoute = { ok: false; reason: "outside-area" | "too-far" | "no-route" };
 
@@ -352,5 +354,13 @@ export function findRoute(
   for (let i = 1; i < points.length; i++) {
     metres += metresBetween(...points[i - 1], ...points[i]);
   }
-  return { ok: true, points, metres, seconds: found.seconds };
+  const gap = (person: Coordinates, s: Snap) =>
+    metresBetween(person.latitude, person.longitude, s.at[0], s.at[1]);
+  return {
+    ok: true,
+    points,
+    metres,
+    seconds: found.seconds,
+    gaps: { from: gap(from, start), to: gap(to, goal) },
+  };
 }

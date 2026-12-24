@@ -48,6 +48,7 @@ If that misses too, stop here and keep Directions.
 
 - [ ] `location/actions.ts`: add `getRoute(mode)`, for signed-in household members only.
 - [ ] `location/route-panel.tsx` (new): the toggle, time, distance, loading, failure and "Update route".
+- [ ] Say so when the route stops well short of a person, such as across water, using the route's `gaps`.
 - [ ] `location/location-map.tsx`: draw the line beneath the dots, remove it, and fit it when it first appears.
 - [ ] `location/location-view.tsx` and `location-card.tsx`: hold the route state.
 - [ ] `lib/directions.ts`: add the travel mode to both links.

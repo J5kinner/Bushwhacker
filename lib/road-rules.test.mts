@@ -51,7 +51,22 @@ test("speeds stay below the limit, and gravel is slower", () => {
   assert.ok(roadUse({ highway: "primary", maxspeed: "100", surface: "gravel" })!.carKmh <= 60);
 });
 
+test("permit-only and similar roads are closed, unknown ones are not", () => {
+  for (const access of ["permit", "delivery", "residents", "bus", "restricted", "yes;private"]) {
+    assert.equal(roadUse({ highway: "service", access }), null, access);
+  }
+  assert.equal(roadUse({ highway: "service", access: "unknown" })!.carForward, true);
+  assert.equal(roadUse({ highway: "service", access: "discouraged" })!.carForward, true);
+});
+
+test("a road with one lane closed to cars is still open", () => {
+  assert.equal(roadUse({ highway: "trunk", motor_vehicle: "no|yes|yes" })!.carForward, true);
+  assert.equal(roadUse({ highway: "trunk", sidewalk: "left", motor_vehicle: "no|no" })!.carForward, false);
+});
+
 test("bollards stop cars, open gates do not, locked ones do", () => {
+  assert.equal(blocksCars({ barrier: "gate", locked: "yes" }), true);
+  assert.equal(blocksCars({ barrier: "gate", locked: "yes", motor_vehicle: "yes" }), false);
   assert.equal(blocksCars({ barrier: "bollard" }), true);
   assert.equal(blocksCars({ barrier: "gate" }), false);
   assert.equal(blocksCars({ barrier: "gate", access: "private" }), true);

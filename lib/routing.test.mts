@@ -16,7 +16,7 @@ const place = (x: number, y: number) => ({
   longitude: CORNER.longitude + x * STEP,
 });
 
-function town(roads: Road[], options: { bans?: SourceBan[]; blocked?: string[]; signals?: string[] } = {}) {
+function town(roads: Road[], options: { bans?: SourceBan[]; blocked?: string[]; signals?: string[]; minNetwork?: number } = {}) {
   const names: string[] = [];
   const ref = (name: string) => {
     if (!names.includes(name)) names.push(name);
@@ -39,7 +39,7 @@ function town(roads: Road[], options: { bans?: SourceBan[]; blocked?: string[]; 
       hasSignals: (n) => options.signals?.includes(names[n]) ?? false,
       blocksCars: (n) => options.blocked?.includes(names[n]) ?? false,
     },
-    false,
+    options.minNetwork ?? 0,
   );
   return { pack: new RoadPack((at, length) => bytes.subarray(at, at + length)), ref };
 }
@@ -192,4 +192,47 @@ test("a long drive crosses the middle on main roads only", () => {
   assert.equal(route.ok, true);
   const middle = route.points[Math.floor(route.points.length / 2)];
   assert.equal(Math.round((middle[0] - CORNER.latitude) / STEP), 1);
+});
+
+test("says how far each person is from the route", () => {
+  const { pack } = town(LOOP);
+  const route = findRoute(pack, place(-1, 0), place(3, -5), "driving") as Route;
+  assert.equal(trace(route), "-1,0 0,0 1,0 2,0 3,0");
+  assert.ok(route.gaps.from < 1, `${route.gaps.from}`);
+  assert.ok(Math.abs(route.gaps.to - 5 * 111.2) < 3, `${route.gaps.to}`);
+});
+
+// A block with a side street, 1,1 to 1,3, that cars can get out of but not into.
+const BLOCK = [
+  street("0,0 1,0"), street("1,0 2,0"), street("2,0 2,1"), street("2,1 1,1"),
+  street("1,1 0,1"), street("0,1 0,0"), street("1,0 1,1"),
+];
+
+test("a drive ends at the nearest road that can be reached, not one that cannot", () => {
+  const oneWayOut = [...BLOCK, street("1,3 1,1", { oneway: "yes" })];
+  const { pack } = town(oneWayOut, { minNetwork: 4 });
+  const route = findRoute(pack, place(0.5, 0), place(1.1, 2), "driving");
+  assert.equal(trace(route).split(" ").at(-1), "1.1,1");
+});
+
+test("a road shut off by turn bans is treated the same way", () => {
+  const roads = [...BLOCK, street("1,1 1,3")];
+  const { ref } = town(roads);
+  const bans = [3, 4, 6].map((fromWay) => ({ fromWay, via: ref("1,1"), toWay: 7, only: false }));
+  const { pack } = town(roads, { bans, minNetwork: 4 });
+  const route = findRoute(pack, place(0.5, 0), place(1.1, 2), "driving");
+  assert.equal(trace(route).split(" ").at(-1), "1.1,1");
+});
+
+test("a road between two bollards is no place to start a drive", () => {
+  const roads = [...BLOCK, street("1,1 1,2"), street("1,2 1,4")];
+  const { pack } = town(roads, { blocked: ["1,2", "1,4"], minNetwork: 4 });
+  const route = findRoute(pack, place(1.1, 3), place(0.5, 0), "driving");
+  assert.equal(trace(route).split(" ")[0], "1,2");
+});
+
+test("an ordinary dead end can still be reached and left", () => {
+  const { pack } = town([...BLOCK, street("1,1 1,3")], { minNetwork: 4 });
+  assert.equal(trace(findRoute(pack, place(0.5, 0), place(1, 2), "driving")).split(" ").at(-1), "1,2");
+  assert.equal(trace(findRoute(pack, place(1, 2), place(0.5, 0), "driving")).split(" ")[0], "1,2");
 });

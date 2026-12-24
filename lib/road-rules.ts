@@ -45,16 +45,22 @@ const PRIVATE_SERVICE = new Set(["driveway", "parking_aisle", "drive-through"]);
 const ROUGH_MAX_KMH = 60;
 const FERRY_KMH = 8;
 
-const NO = new Set(["no", "private", "use_sidepath", "agricultural", "forestry", "emergency"]);
-const YES = new Set(["yes", "designated", "permissive", "destination", "customers"]);
+const YES = new Set([
+  "yes", "designated", "permissive", "destination", "customers", "public", "discouraged",
+]);
 
-/** The most specific access tag wins, so `access=no` with `foot=yes` allows walking. */
+/**
+ * The most specific access tag wins, so `access=no` with `foot=yes` allows walking.
+ * Any rule not known to be open to everyone, such as "permit" or "delivery", closes the road.
+ */
 function mayUse(tags: Tags, keys: string[], byDefault: boolean): boolean {
   for (const key of keys) {
     const value = tags[key];
-    if (value === undefined) continue;
-    if (NO.has(value)) return false;
-    if (YES.has(value)) return true;
+    if (value === undefined || value === "unknown") continue;
+    // "no|yes|yes" describes lanes, so one open lane is enough. "yes;private" is a mixed rule.
+    return value.includes("|")
+      ? value.split("|").some((lane) => YES.has(lane))
+      : value.split(";").every((part) => YES.has(part.trim()));
   }
   return byDefault;
 }
@@ -127,5 +133,5 @@ const CAR_BARRIERS = new Set([
 /** Whether a point on a road stops cars going through it. */
 export function blocksCars(tags: Tags): boolean {
   if (tags.barrier === undefined) return false;
-  return !mayUse(tags, CAR_KEYS, !CAR_BARRIERS.has(tags.barrier));
+  return !mayUse(tags, CAR_KEYS, !CAR_BARRIERS.has(tags.barrier) && tags.locked !== "yes");
 }

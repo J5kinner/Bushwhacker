@@ -57,7 +57,7 @@ The trial in PR 2 passed, so this section goes ahead in PR 3.
 
 - The dots never wait for a route: it is requested only on tap, after the map is drawn.
 - A `getRoute(mode)` Server Action accepts only `"driving"` or `"walking"`, and reads both positions from the database.
-- It returns a route (points, metres, seconds and the two positions used) or one of `no-position`, `outside-area`, `too-far` (walks over 40 km in a straight line), `no-route` or `unavailable`.
+- It returns a route (points, metres, seconds, how far each person is from the route, and the two positions used) or one of `no-position`, `outside-area`, `too-far` (walks over 40 km in a straight line), `no-route` or `unavailable`.
 - Nothing is stored, and positions are not logged.
 - Driving is selected first.
   Changing the toggle asks again, and a late reply for the other mode is ignored.

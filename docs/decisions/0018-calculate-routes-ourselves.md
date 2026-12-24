@@ -65,5 +65,12 @@ Seven of the ten trips were short enough to walk (under 40 km in a straight line
 OSRM's routes were up to 5% longer than ours.
 Walking routes differ more in which footpaths they use, and one check led to keeping walkers off highways with no footpath mapped.
 
+After review, the road data was rebuilt to close permit-only and similar roads, and to stop drives starting or ending on roads that bollards or turn bans cut off.
+All the test drives were unchanged.
+Of about 900 random drives between the CBD and places within 2 km of a road, the only failures left were to and from Cockatoo Island, which has no road to it.
+The Vercel timings above were taken with the file before this rebuild, which is the same size and gave the same local timings.
+
+A route ends at the nearest usable road, up to 2 km from the person, so each route also reports that gap.
+
 Driving speeds were adjusted once after the first run, using the same trips, so the close times are partly by design.
 None of the times include traffic, and they have not been compared with Google Maps or Apple Maps.
