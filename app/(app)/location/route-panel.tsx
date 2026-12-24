@@ -1,5 +1,6 @@
 "use client";
 
+import { useRef } from "react";
 import { Car, Footprints, RefreshCw } from "lucide-react";
 import {
   describeDuration,
@@ -10,6 +11,7 @@ import {
   type TravelMode,
 } from "@/lib/member-route";
 import { formatDistance } from "@/lib/proximity";
+import { relativeAge } from "@/lib/relative-age";
 
 /** The route on show: how you are travelling, and the answer once there is one. */
 export type RouteState = {
@@ -25,25 +27,38 @@ const MODES = [
 /** The way to the other person: drive or walk, how long, and how far. */
 export function RoutePanel({
   name,
+  capturedAt,
   route,
   moved,
   onModeChange,
   onRefresh,
 }: {
   name: string;
+  /** When the other person was last seen, which is where the route goes. */
+  capturedAt: Date | null;
   route: RouteState;
   /** Whether either person has moved since the route was worked out. */
   moved: boolean;
   onModeChange: (mode: TravelMode) => void;
   onRefresh: () => void;
 }) {
+  const headingRef = useRef<HTMLHeadingElement>(null);
   const { mode, result } = route;
 
   const failed = result?.ok === false && result.reason === "unavailable";
 
   return (
     <div className="space-y-3">
-      <h2 className="text-base font-medium">Route to {name}</h2>
+      <div>
+        <h2 ref={headingRef} tabIndex={-1} className="text-base font-medium outline-none">
+          Route to {name}
+        </h2>
+        {capturedAt && (
+          <p className="text-sm text-zinc-500 dark:text-zinc-400">
+            To their last position, {relativeAge(capturedAt)}
+          </p>
+        )}
+      </div>
 
       <div
         role="group"
@@ -89,13 +104,18 @@ export function RoutePanel({
                 {note}
               </p>
             ))}
+            {moved && <p className="text-sm">One of you has moved since.</p>}
           </>
         )}
       </div>
 
       {(failed || moved) && (
         <button
-          onClick={onRefresh}
+          onClick={() => {
+            // This button goes while the route is worked out, so focus needs somewhere to land.
+            headingRef.current?.focus();
+            onRefresh();
+          }}
           className="flex min-h-11 w-full items-center justify-center gap-2 text-base underline"
         >
           <RefreshCw className="size-4" aria-hidden />

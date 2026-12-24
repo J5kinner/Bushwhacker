@@ -314,6 +314,7 @@ export function LocationCard({
             {other && route && shown === "glance" ? (
               <RoutePanel
                 name={other.name}
+                capturedAt={other.capturedAt}
                 route={route}
                 moved={routeMoved}
                 onModeChange={onRouteMode}

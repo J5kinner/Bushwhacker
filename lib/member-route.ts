@@ -8,8 +8,10 @@ import type { NoRoute, Route, TravelMode } from "./routing.ts";
 
 export type { TravelMode };
 
+/** Where you are, and where they are. */
+export type Ends = { from: Coordinates; to: Coordinates };
 /** A route from you to them, with the two positions it was worked out for. */
-export type MemberRoute = Route & { from: Coordinates; to: Coordinates };
+export type MemberRoute = Route & Ends;
 export type NoMemberRoute = {
   ok: false;
   reason: NoRoute["reason"] | "no-position" | "unavailable";
@@ -50,7 +52,9 @@ export function describeNoRoute(reason: NoMemberRoute["reason"], mode: TravelMod
   }
 }
 
-/** Whether either person has moved since the route was worked out. */
-export function hasMoved(route: MemberRoute, from: Coordinates, to: Coordinates): boolean {
-  return distanceBetween(route.from, from) > MOVED_M || distanceBetween(route.to, to) > MOVED_M;
+/** Whether either person has moved between two moments. */
+export function hasMoved(before: Ends, now: Ends): boolean {
+  return (
+    distanceBetween(before.from, now.from) > MOVED_M || distanceBetween(before.to, now.to) > MOVED_M
+  );
 }

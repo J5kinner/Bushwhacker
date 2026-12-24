@@ -30,6 +30,8 @@ function toDots(members: MemberLocation[]): Dot[] {
 /** Closer than this, two dots land on top of each other at the opening zoom. */
 const OVERLAP_M = 60;
 const NUDGE_PX = 9;
+/** Room for the lower half of a dot and the name beneath it. */
+const DOT_CLEARANCE_PX = 40;
 
 /**
  * How far to shift a dot sideways so two people in the same place still read as
@@ -41,6 +43,30 @@ function nudgeFor(dot: Dot, dots: Dot[]): number {
   const gap = dot.position.longitude - other.position.longitude;
   const isLeft = gap === 0 ? dots.indexOf(dot) === 0 : gap < 0;
   return isLeft ? -NUDGE_PX : NUDGE_PX;
+}
+
+/** Fit everyone, and any route, into the part of the map above the card. */
+function fitAll(
+  map: LeafletMap,
+  dots: Dot[],
+  home: Coordinates | null,
+  route: RouteLine | null,
+  cardHeight: number,
+) {
+  const points = dots.map((dot) => toLatLng(dot.position));
+  if (route) points.push(...route.points);
+  if (points.length === 0 && home) points.push(toLatLng(home));
+  if (points.length === 0) {
+    // Nothing to show: a wide view beats an empty grey square.
+    map.setView(SYDNEY, 9);
+    return;
+  }
+  map.fitBounds(points, {
+    paddingTopLeft: [48, 72],
+    paddingBottomRight: [48, cardHeight + 48],
+    maxZoom: points.length === 1 ? 14 : 15,
+    animate: !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+  });
 }
 
 /** Shown when there is nobody, and no home, to centre on. */
@@ -69,6 +95,7 @@ export function LocationMap({
   home,
   route,
   recentreCount,
+  keepDotsClear,
   cardRef,
 }: {
   members: MemberLocation[];
@@ -76,6 +103,8 @@ export function LocationMap({
   route: RouteLine | null;
   /** Goes up by one each time the map should fit everyone, and any route, again. */
   recentreCount: number;
+  /** Fit again if the card grows over a dot. Off for panels that cover the map on purpose. */
+  keepDotsClear: boolean;
   /** The card over the bottom of the map, measured so no dot sits under it. */
   cardRef: RefObject<HTMLElement | null>;
 }) {
@@ -93,10 +122,12 @@ export function LocationMap({
   // commit, keeping the ref current by the time draw() reads it.
   const membersRef = useRef(members);
   const homeRef = useRef(home);
+  const routeRef = useRef(route);
   useEffect(() => {
     membersRef.current = members;
     homeRef.current = home;
-  }, [members, home]);
+    routeRef.current = route;
+  }, [members, home, route]);
 
   // Primitive dependencies, so the effect re-runs only when something visible
   // actually changes.
@@ -188,20 +219,7 @@ export function LocationMap({
       if (fittedRef.current === fitKey) return;
       fittedRef.current = fitKey;
 
-      const points = current.map((dot) => toLatLng(dot.position));
-      if (route) points.push(...route.points);
-      if (points.length === 0 && homePoint) points.push(toLatLng(homePoint));
-      if (points.length === 0) {
-        // Nothing to show: a wide view beats an empty grey square.
-        map.setView(SYDNEY, 9);
-        return;
-      }
-      map.fitBounds(points, {
-        paddingTopLeft: [48, 72],
-        paddingBottomRight: [48, (cardRef.current?.offsetHeight ?? 0) + 48],
-        maxZoom: points.length === 1 ? 14 : 15,
-        animate: !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
-      });
+      fitAll(map, current, homePoint, route, cardRef.current?.offsetHeight ?? 0);
     }
 
     void draw();
@@ -209,6 +227,31 @@ export function LocationMap({
       cancelled = true;
     };
   }, [signature, fitKey, cardRef, route]);
+
+  // The card changes height with the route: loading, an answer, a failure. If it
+  // grows over a dot that was in view, fit everyone into what is left.
+  const cardHeightRef = useRef(0);
+  useEffect(() => {
+    const card = cardRef.current;
+    if (!card || !keepDotsClear) return;
+    const observer = new ResizeObserver(() => {
+      const before = cardHeightRef.current;
+      const height = card.offsetHeight;
+      cardHeightRef.current = height;
+      const map = mapRef.current;
+      if (!map || !before || height <= before) return;
+
+      const bottom = map.getSize().y;
+      const current = toDots(membersRef.current);
+      const covered = current.some((dot) => {
+        const { y } = map.latLngToContainerPoint(toLatLng(dot.position));
+        return y <= bottom - before && y > bottom - height - DOT_CLEARANCE_PX;
+      });
+      if (covered) fitAll(map, current, homeRef.current, routeRef.current, height);
+    });
+    observer.observe(card);
+    return () => observer.disconnect();
+  }, [cardRef, keepDotsClear]);
 
   // Tear the map down only on unmount; the effect above reuses it otherwise.
   useEffect(

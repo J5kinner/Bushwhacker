@@ -1,11 +1,19 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { LocateFixed } from "lucide-react";
 import type { MemberLocation } from "@/lib/queries";
 import type { Coordinates } from "@/lib/proximity";
-import { hasMoved, type MemberRoute, type NoMemberRoute, type TravelMode } from "@/lib/member-route";
-import { getRoute, setLocationSharing, recordMyLocation } from "./actions";
+import {
+  hasMoved,
+  type Ends,
+  type MemberRoute,
+  type NoMemberRoute,
+  type TravelMode,
+} from "@/lib/member-route";
+import { setLocationSharing, recordMyLocation } from "./actions";
+import { getRoute } from "./route-action";
 import { LocationCard, type CardPanel } from "./location-card";
 import { LocationMap } from "./location-map";
 import { visiblePosition } from "./member-position";
@@ -31,17 +39,23 @@ export function LocationView({
   const other = members.find((m) => m.userId !== currentUserId) ?? null;
   const from = me && visiblePosition(me);
   const to = other && visiblePosition(other);
-  const canRoute = Boolean(from && to);
+  const ends: Ends | null = from && to ? { from, to } : null;
 
-  const [route, setRoute] = useState<RouteState | null>(null);
+  const router = useRouter();
+  const [route, setRoute] = useState<(RouteState & { asked: Ends }) | null>(null);
   // Counts requests, so a late reply to an earlier one is ignored.
   const requestRef = useRef(0);
   const fittedRouteRef = useRef(false);
 
   // Off means off: a route goes as soon as either position does.
-  if (route && !canRoute) setRoute(null);
+  if (route && !ends) setRoute(null);
 
   const result = route?.result;
+  // The server can know a newer position than this page does. That is not a move:
+  // one counts only once it differs from the route and from what the page showed.
+  const moved = Boolean(
+    route && result?.ok && ends && hasMoved(result, ends) && hasMoved(route.asked, ends),
+  );
   const line = useMemo(
     () => (route && result?.ok ? { mode: route.mode, points: result.points } : null),
     // `mode` never changes without `result` being cleared first.
@@ -94,8 +108,9 @@ export function LocationView({
   }
 
   async function requestRoute(mode: TravelMode) {
+    if (!ends) return;
     const request = ++requestRef.current;
-    setRoute({ mode, result: null });
+    setRoute({ mode, result: null, asked: ends });
     let reply: MemberRoute | NoMemberRoute;
     try {
       reply = await getRoute(mode);
@@ -103,7 +118,9 @@ export function LocationView({
       reply = { ok: false, reason: "unavailable" };
     }
     if (request !== requestRef.current) return;
-    setRoute({ mode, result: reply });
+    setRoute({ mode, result: reply, asked: ends });
+    // Move the dots to the newer positions the route was worked out for.
+    if (reply.ok && hasMoved(reply, ends)) router.refresh();
     // Fit the line the first time only: after that the map stays where you put it.
     if (reply.ok && !fittedRouteRef.current) {
       fittedRouteRef.current = true;
@@ -135,6 +152,7 @@ export function LocationView({
         home={home}
         route={line}
         recentreCount={recentreCount}
+        keepDotsClear={panel === "glance"}
         cardRef={cardRef}
       />
       <button
@@ -152,8 +170,8 @@ export function LocationView({
         panel={panel}
         onPanelChange={setPanel}
         route={route}
-        canRoute={canRoute}
-        routeMoved={Boolean(result?.ok && from && to && hasMoved(result, from, to))}
+        canRoute={ends !== null}
+        routeMoved={moved}
         onShowRoute={showRoute}
         onHideRoute={hideRoute}
         onRouteMode={(mode) => {

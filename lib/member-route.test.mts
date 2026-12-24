@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  describeDuration, describeGaps, describeNoRoute, hasMoved, type MemberRoute,
+  describeDuration, describeGaps, describeNoRoute, hasMoved,
 } from "./member-route.ts";
 
 test("times read as minutes, then hours", () => {
@@ -28,10 +28,8 @@ test("drifting is not moving, for either person", () => {
   const here = { latitude: -33.87, longitude: 151.2 };
   const drifted = { latitude: -33.8705, longitude: 151.2 };
   const moved = { latitude: -33.872, longitude: 151.2 };
-  const route: MemberRoute = {
-    ok: true, points: [], metres: 0, seconds: 0, gaps: { from: 0, to: 0 }, from: here, to: here,
-  };
-  assert.equal(hasMoved(route, drifted, drifted), false);
-  assert.equal(hasMoved(route, moved, here), true);
-  assert.equal(hasMoved(route, here, moved), true);
+  const before = { from: here, to: here };
+  assert.equal(hasMoved(before, { from: drifted, to: drifted }), false);
+  assert.equal(hasMoved(before, { from: moved, to: here }), true);
+  assert.equal(hasMoved(before, { from: here, to: moved }), true);
 });
