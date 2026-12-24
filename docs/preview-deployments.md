@@ -24,6 +24,8 @@ the repository, an issue, or a chat):
   callback.
   An address missing from this list is denied at sign-in and lands back on `/signin` with
   "That account isn't on the household allowlist".
+  The list is also checked on every request, so a missing address locks out an existing session too.
+  A change takes effect at the next deployment.
 
 `SEED_MEMBERS` and `HOUSEHOLD_NAME` are only read by `scripts/seed.mjs`, which runs from a
 workstation against a chosen database.

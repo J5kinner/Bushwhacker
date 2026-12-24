@@ -27,7 +27,7 @@ async function Background() {
  *
  * The nav renders unconditionally rather than behind a session check. Every
  * route in this group is matched by `proxy.ts`, which redirects anyone without
- * a session to /signin, so a signed-out visitor never reaches this layout.
+ * an allowed session to /signin, so a signed-out visitor never reaches this layout.
  * Reading the session here instead would make the layout dynamic, and a
  * blocking read in a layout blocks every route beneath it from being
  * prerendered — which is the whole reason the sign-in page lives outside this

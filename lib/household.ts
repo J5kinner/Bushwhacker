@@ -31,9 +31,10 @@ const findHouseholdId = cache(async (): Promise<string | null> => {
 /**
  * The current household, for a signed-in household account only.
  *
- * Every read and write of household data starts here, so this check covers them
- * all even if a request gets past proxy.ts. It reads the session cookie and the
- * allowlist, so it costs no query.
+ * Pages and actions reach household data through this or getCurrentUserId, so
+ * they stay protected even if a request gets past proxy.ts. API routes have no
+ * session and must do their own check. This reads only the session cookie and
+ * the allowlist, so it costs no query.
  *
  * Returns null when the caller is not allowed, or when the DB is unconfigured or
  * unseeded, so read paths can degrade to an empty state instead of throwing —
