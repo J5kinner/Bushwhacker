@@ -1,14 +1,18 @@
 "use client";
 
 import { useEffect, useRef, type RefObject } from "react";
-import type { Map as LeafletMap, Marker } from "leaflet";
+import type { LayerGroup, Map as LeafletMap, Marker } from "leaflet";
 // Static, not dynamic. Only Leaflet's JS touches `window` at import time; its
 // stylesheet is a plain CSS import that Next extracts at build time, and
 // `await import()` on a stylesheet is not reliably handled.
 import "leaflet/dist/leaflet.css";
 import type { MemberLocation } from "@/lib/queries";
 import { distanceBetween, type Coordinates } from "@/lib/proximity";
+import type { TravelMode } from "@/lib/member-route";
 import { memberColour, visiblePosition } from "./member-position";
+
+/** A route to draw. Must keep its identity between renders, or it is redrawn. */
+export type RouteLine = { mode: TravelMode; points: [number, number][] };
 
 type Dot = { userId: string; name: string; colour: string; position: Coordinates };
 
@@ -26,6 +30,8 @@ function toDots(members: MemberLocation[]): Dot[] {
 /** Closer than this, two dots land on top of each other at the opening zoom. */
 const OVERLAP_M = 60;
 const NUDGE_PX = 9;
+/** Room for the lower half of a dot and the name beneath it. */
+const DOT_CLEARANCE_PX = 40;
 
 /**
  * How far to shift a dot sideways so two people in the same place still read as
@@ -37,6 +43,32 @@ function nudgeFor(dot: Dot, dots: Dot[]): number {
   const gap = dot.position.longitude - other.position.longitude;
   const isLeft = gap === 0 ? dots.indexOf(dot) === 0 : gap < 0;
   return isLeft ? -NUDGE_PX : NUDGE_PX;
+}
+
+/** Fit everyone, and any route, into the part of the map above the card. */
+function fitAll(
+  map: LeafletMap,
+  dots: Dot[],
+  home: Coordinates | null,
+  route: RouteLine | null,
+  cardHeight: number,
+) {
+  const points = dots.map((dot) => toLatLng(dot.position));
+  if (route) points.push(...route.points);
+  if (points.length === 0 && home) points.push(toLatLng(home));
+  if (points.length === 0) {
+    // Nothing to show: a wide view beats an empty grey square.
+    map.setView(SYDNEY, 9);
+    return;
+  }
+  map.fitBounds(points, {
+    paddingTopLeft: [48, 72],
+    paddingBottomRight: [48, cardHeight + 48],
+    maxZoom: points.length === 1 ? 14 : 15,
+    // Leaflet drops a second fit made while the first is still zooming, which left
+    // a route that arrived quickly partly off the screen.
+    animate: false,
+  });
 }
 
 /** Shown when there is nobody, and no home, to centre on. */
@@ -63,19 +95,25 @@ const toLatLng = (p: Coordinates): [number, number] => [p.latitude, p.longitude]
 export function LocationMap({
   members,
   home,
+  route,
   recentreCount,
+  keepDotsClear,
   cardRef,
 }: {
   members: MemberLocation[];
   home: Coordinates | null;
-  /** Goes up by one each time the map should fit everyone again. */
+  route: RouteLine | null;
+  /** Goes up by one each time the map should fit everyone, and any route, again. */
   recentreCount: number;
+  /** Fit again if the card grows over a dot. Off for panels that cover the map on purpose. */
+  keepDotsClear: boolean;
   /** The card over the bottom of the map, measured so no dot sits under it. */
   cardRef: RefObject<HTMLElement | null>;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<LeafletMap | null>(null);
   const markersRef = useRef<Marker[]>([]);
+  const lineRef = useRef<LayerGroup | null>(null);
   const fittedRef = useRef<string | null>(null);
 
   // Read inside the effect so `members` itself need not be a dependency — a new
@@ -86,10 +124,12 @@ export function LocationMap({
   // commit, keeping the ref current by the time draw() reads it.
   const membersRef = useRef(members);
   const homeRef = useRef(home);
+  const routeRef = useRef(route);
   useEffect(() => {
     membersRef.current = members;
     homeRef.current = home;
-  }, [members, home]);
+    routeRef.current = route;
+  }, [members, home, route]);
 
   // Primitive dependencies, so the effect re-runs only when something visible
   // actually changes.
@@ -146,7 +186,14 @@ export function LocationMap({
       }
 
       const current = toDots(membersRef.current);
-      current.forEach((dot, i) => {
+      // The name goes on the side away from the other person, so when the map is
+      // zoomed out it covers neither the other name nor the other dot.
+      const northernmost = current.reduce<Dot | null>(
+        (best, dot) => (best && best.position.latitude >= dot.position.latitude ? best : dot),
+        null,
+      );
+      current.forEach((dot) => {
+        const above = dot === northernmost;
         const marker = L.marker(toLatLng(dot.position), {
           icon: L.divIcon({
             className: "", // Suppress Leaflet's default divIcon chrome.
@@ -156,38 +203,63 @@ export function LocationMap({
           }),
         })
           .addTo(map)
-          // One above and one below, so the names never cover each other.
           .bindTooltip(dot.name, {
             permanent: true,
-            direction: i === 0 ? "top" : "bottom",
-            offset: [nudgeFor(dot, current), i === 0 ? -8 : 8],
+            direction: above ? "top" : "bottom",
+            offset: [nudgeFor(dot, current), above ? -8 : 8],
           });
         markersRef.current.push(marker);
       });
 
+      // Leaflet keeps lines on a layer below the markers, so the dots stay on top.
+      lineRef.current?.remove();
+      lineRef.current = null;
+      if (route) {
+        // Dotted for walking, so the difference does not rely on colour. The
+        // white edge keeps the line clear of the roads drawn on the map.
+        const dashArray = route.mode === "walking" ? "1 11" : undefined;
+        lineRef.current = L.layerGroup([
+          L.polyline(route.points, { color: "#fff", weight: 10, dashArray, interactive: false }),
+          L.polyline(route.points, { color: "#1d4ed8", weight: 6, dashArray, interactive: false }),
+        ]).addTo(map);
+      }
+
       if (fittedRef.current === fitKey) return;
       fittedRef.current = fitKey;
 
-      const points = current.map((dot) => toLatLng(dot.position));
-      if (points.length === 0 && homePoint) points.push(toLatLng(homePoint));
-      if (points.length === 0) {
-        // Nothing to show: a wide view beats an empty grey square.
-        map.setView(SYDNEY, 9);
-        return;
-      }
-      map.fitBounds(points, {
-        paddingTopLeft: [48, 72],
-        paddingBottomRight: [48, (cardRef.current?.offsetHeight ?? 0) + 48],
-        maxZoom: points.length === 1 ? 14 : 15,
-        animate: !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
-      });
+      fitAll(map, current, homePoint, route, cardRef.current?.offsetHeight ?? 0);
     }
 
     void draw();
     return () => {
       cancelled = true;
     };
-  }, [signature, fitKey, cardRef]);
+  }, [signature, fitKey, cardRef, route]);
+
+  // The card changes height with the route: loading, an answer, a failure. If it
+  // grows over a dot that was in view, fit everyone into what is left.
+  const cardHeightRef = useRef(0);
+  useEffect(() => {
+    const card = cardRef.current;
+    if (!card || !keepDotsClear) return;
+    const observer = new ResizeObserver(() => {
+      const before = cardHeightRef.current;
+      const height = card.offsetHeight;
+      cardHeightRef.current = height;
+      const map = mapRef.current;
+      if (!map || !before || height <= before) return;
+
+      const bottom = map.getSize().y;
+      const current = toDots(membersRef.current);
+      const covered = current.some((dot) => {
+        const { y } = map.latLngToContainerPoint(toLatLng(dot.position));
+        return y <= bottom - before && y > bottom - height - DOT_CLEARANCE_PX;
+      });
+      if (covered) fitAll(map, current, homeRef.current, routeRef.current, height);
+    });
+    observer.observe(card);
+    return () => observer.disconnect();
+  }, [cardRef, keepDotsClear]);
 
   // Tear the map down only on unmount; the effect above reuses it otherwise.
   useEffect(

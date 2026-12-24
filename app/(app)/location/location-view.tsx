@@ -1,12 +1,23 @@
 "use client";
 
-import { useEffect, useRef, useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
+import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { LocateFixed } from "lucide-react";
 import type { MemberLocation } from "@/lib/queries";
 import type { Coordinates } from "@/lib/proximity";
+import {
+  hasMoved,
+  type Ends,
+  type MemberRoute,
+  type NoMemberRoute,
+  type TravelMode,
+} from "@/lib/member-route";
 import { setLocationSharing, recordMyLocation } from "./actions";
+import { getRoute } from "./route-action";
 import { LocationCard, type CardPanel } from "./location-card";
 import { LocationMap } from "./location-map";
+import { visiblePosition } from "./member-position";
+import type { RouteState } from "./route-panel";
 
 /** The map filling the screen, with one card over the bottom of it. */
 export function LocationView({
@@ -24,6 +35,37 @@ export function LocationView({
   const [panel, setPanel] = useState<CardPanel>("glance");
   const [recentreCount, setRecentreCount] = useState(0);
   const cardRef = useRef<HTMLElement>(null);
+
+  const other = members.find((m) => m.userId !== currentUserId) ?? null;
+  const from = me && visiblePosition(me);
+  const to = other && visiblePosition(other);
+  const ends: Ends | null = from && to ? { from, to } : null;
+
+  const router = useRouter();
+  const [route, setRoute] = useState<(RouteState & { asked: Ends }) | null>(null);
+  // Counts requests, so a late reply to an earlier one is ignored.
+  const requestRef = useRef(0);
+  const fittedRouteRef = useRef(false);
+
+  // Off means off: a route goes as soon as either position does.
+  if (route && !ends) setRoute(null);
+
+  const result = route?.result;
+  // The server can know a newer position than this page does. That is not a move:
+  // one counts only once it differs from the route and from what the page showed.
+  const moved = Boolean(
+    route && result?.ok && ends && hasMoved(result, ends) && hasMoved(route.asked, ends),
+  );
+  // Once the page has caught up with the route, any later change is a real move.
+  if (route && result?.ok && ends && hasMoved(route.asked, result) && !hasMoved(result, ends)) {
+    setRoute({ ...route, asked: { from: result.from, to: result.to } });
+  }
+  const line = useMemo(
+    () => (route && result?.ok ? { mode: route.mode, points: result.points } : null),
+    // `mode` never changes without `result` being cleared first.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [result],
+  );
 
   /*
     Post one fresh fix for yourself while you are looking at the map.
@@ -69,6 +111,38 @@ export function LocationView({
     });
   }
 
+  async function requestRoute(mode: TravelMode) {
+    if (!ends) return;
+    const request = ++requestRef.current;
+    setRoute({ mode, result: null, asked: ends });
+    let reply: MemberRoute | NoMemberRoute;
+    try {
+      reply = await getRoute(mode);
+    } catch {
+      reply = { ok: false, reason: "unavailable" };
+    }
+    if (request !== requestRef.current) return;
+    setRoute({ mode, result: reply, asked: ends });
+    // Move the dots to the newer positions the route was worked out for.
+    if (reply.ok && hasMoved(reply, ends)) router.refresh();
+    // Fit the line the first time only: after that the map stays where you put it.
+    if (reply.ok && !fittedRouteRef.current) {
+      fittedRouteRef.current = true;
+      setRecentreCount((count) => count + 1);
+    }
+  }
+
+  function showRoute() {
+    fittedRouteRef.current = false;
+    setPanel("glance");
+    void requestRoute("driving");
+  }
+
+  function hideRoute() {
+    requestRef.current++;
+    setRoute(null);
+  }
+
   // Close the card first, so the dots are fitted into the space that is left.
   function recentre() {
     setPanel("glance");
@@ -80,7 +154,9 @@ export function LocationView({
       <LocationMap
         members={members}
         home={home}
+        route={line}
         recentreCount={recentreCount}
+        keepDotsClear={panel === "glance"}
         cardRef={cardRef}
       />
       <button
@@ -97,6 +173,15 @@ export function LocationView({
         home={home}
         panel={panel}
         onPanelChange={setPanel}
+        route={route}
+        canRoute={ends !== null}
+        routeMoved={moved}
+        onShowRoute={showRoute}
+        onHideRoute={hideRoute}
+        onRouteMode={(mode) => {
+          if (mode !== route?.mode) void requestRoute(mode);
+        }}
+        onRefreshRoute={() => void requestRoute(route?.mode ?? "driving")}
         sharingPending={pending}
         sharingError={error}
         onToggleSharing={toggle}

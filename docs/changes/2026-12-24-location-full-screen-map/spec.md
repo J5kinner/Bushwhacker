@@ -13,7 +13,7 @@ A card sits over the bottom of it and has four states:
 | Glance | The other person's dot colour, name, home status, age of position and battery, with "Directions" and, from PR 3, "Show route" |
 | Details | Glance, plus accuracy, your own row, the sharing switch and the existing proximity meter |
 | Directions | "Apple Maps", "Google Maps" and "Cancel" |
-| Route (PR 3) | Drive/Walk toggle, time, distance, "Hide route" and "Directions" |
+| Route (PR 3) | Drive/Walk toggle, time, distance, age of their position, "Hide route" and "Directions" |
 
 - The handle is a button with `aria-expanded` that switches between Glance and Details.
 - If your own sharing is off, Glance says so, because the switch is now one tap away.
@@ -30,7 +30,7 @@ A card sits over the bottom of it and has four states:
 - Colour now follows the member's place in the full member list, so it does not change when the other person stops sharing.
 - Old dots are not faded; the card gives the age.
   The proximity meter used to grey out old readings, and that was dropped because nearly every reading was old.
-- When you are both in the same place, the dots are nudged apart so both can be seen, and the names sit above and below.
+- When you are both in the same place, the dots are nudged apart so both can be seen, and the more northern name sits above its dot and the other below.
 - The map fits both people when it opens and when the set of people shown changes.
   A new position moves the dot without moving the map.
   The recentre button fits everyone again.
