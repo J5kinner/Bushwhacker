@@ -1,4 +1,4 @@
-import webpush from "web-push";
+import * as webpush from "web-push";
 import { eq, inArray } from "drizzle-orm";
 import { getDb } from "@/db";
 import { pushSubscriptions } from "@/db/schema";
@@ -19,6 +19,11 @@ const SUBJECT = process.env.VAPID_SUBJECT;
 const configured = Boolean(PUBLIC_KEY && PRIVATE_KEY && SUBJECT);
 if (configured) {
   webpush.setVapidDetails(SUBJECT as string, PUBLIC_KEY as string, PRIVATE_KEY as string);
+}
+
+/** Whether this deployment can send pushes at all. */
+export function isPushConfigured(): boolean {
+  return configured;
 }
 
 export interface PushPayload {
@@ -69,9 +74,12 @@ export async function sendPushToUsers(userIds: string[], payload: PushPayload): 
               .delete(pushSubscriptions)
               .where(eq(pushSubscriptions.id, sub.id))
               .catch(() => {});
+          } else {
+            // Any other failure (a network blip, a transient 5xx from the push
+            // service) is logged and swallowed — best-effort, see the doc comment
+            // above. Status only: the endpoint identifies a member's device.
+            console.error("push send failed", statusCode ?? "no response");
           }
-          // Any other failure (a network blip, a transient 5xx from the push
-          // service) is swallowed — best-effort, see the doc comment above.
         }
       }),
     );
