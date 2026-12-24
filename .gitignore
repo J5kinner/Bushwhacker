@@ -35,6 +35,9 @@ yarn-error.log*
 # ...but keep the committed template
 !.env.local.example
 
+# road data, fetched at build time by scripts/fetch-roads.mjs
+/data/
+
 # local db backups (never commit real data)
 /backups/
 

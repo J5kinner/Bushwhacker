@@ -30,14 +30,15 @@ None of them changes the database.
 
 ## PR 2 — `feat/route-trial`
 
-- [ ] `scripts/build-road-graph.mjs`: turn an OpenStreetMap extract of NSW into compact road squares, plus a main-roads layer for long trips, with one-way streets, turn restrictions, speeds and walking access.
+- [x] `scripts/build-road-graph.mjs` and `osm-pbf.mjs`: turn an OpenStreetMap extract of NSW into compact road squares, with main roads kept apart for long trips, with one-way streets, turn restrictions, speeds and walking access.
   Jonah approves the extract's source and size before it is downloaded.
-- [ ] `lib/routing.ts` and tests: find the nearest road to each person and the quickest route, for driving and walking.
-  Load only the squares a trip needs, and widen the margin once if no route is found.
+- [x] `lib/road-rules.ts`, `lib/road-pack.ts`, `lib/routing.ts` and tests: find the nearest road to each person and the quickest route, for driving and walking.
+  Read only the squares the search reaches.
   Test on a small made-up road network, including routes that cross squares, one-way streets, banned turns, no route and outside NSW.
-- [ ] Measure total size, data loaded per trip, memory, first-route time and later-route time on a Vercel preview.
-- [ ] Compare ten real trips, driving and walking, with a maps app: seven around Sydney, one each in the Blue Mountains and on the Central Coast, and one long regional drive.
-- [ ] Decide the square size and where the squares are kept, and record the results in [ADR 0018](../../decisions/0018-calculate-routes-ourselves.md).
+- [x] Measure size, memory, first-route time and later-route time locally.
+- [x] Repeat the timings on a Vercel preview.
+- [x] Compare ten real trips, driving and walking, with an independent router (OSRM): seven around Sydney, one each in the Blue Mountains and on the Central Coast, and one long regional drive.
+- [x] Decide where the road data is kept (a private Vercel Blob store, copied in at build time), and record the results in [ADR 0018](../../decisions/0018-calculate-routes-ourselves.md).
 
 **Pass mark:** the first route takes under 5 seconds and later ones under 1 second, it stays within the free Vercel plan, and all ten routes are sensible and legal to drive or walk.
 If NSW misses, repeat the trial with Sydney, the Blue Mountains and the Central Coast alone.
@@ -47,10 +48,12 @@ If that misses too, stop here and keep Directions.
 
 - [ ] `location/actions.ts`: add `getRoute(mode)`, for signed-in household members only.
 - [ ] `location/route-panel.tsx` (new): the toggle, time, distance, loading, failure and "Update route".
+- [ ] Say so when the route stops well short of a person, such as across water, using the route's `gaps`.
 - [ ] `location/location-map.tsx`: draw the line beneath the dots, remove it, and fit it when it first appears.
 - [ ] `location/location-view.tsx` and `location-card.tsx`: hold the route state.
 - [ ] `lib/directions.ts`: add the travel mode to both links.
-- [ ] `README.md`: how to rebuild the road data.
+- [x] `README.md`: how to rebuild the road data (done in PR 2).
+- [ ] `next.config.ts`: bundle `data/roads.bin` with the Location route through `outputFileTracingIncludes`, or it will be missing on Vercel.
 
 ## Risks
 
@@ -60,7 +63,6 @@ If that misses too, stop here and keep Directions.
 - **An iPhone older than iOS 18.4.** The Apple link may not work; Google Maps is still offered.
 - **The road data being too big or slow.** The trial finds out before any route screen is built.
 - **Roads changing.** Routes go stale until the road data is rebuilt.
-- **A better route just outside the loaded squares.** The margin reduces this, and the ten test trips check it.
 - **OpenStreetMap's picture server failing.** The dots still show, on a plain background.
 - **Sharing turned off mid-route.** The next refresh removes the dot, line and Directions.
 

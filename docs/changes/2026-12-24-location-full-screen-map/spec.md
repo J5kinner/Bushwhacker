@@ -1,7 +1,7 @@
 # Location full-screen map — spec
 
 - **Date:** 2026-12-24
-- **Status:** approved for PR 1; the route waits on its trial
+- **Status:** approved for PR 1; the route trial passed on 2026-12-24
 
 ## Screen
 
@@ -52,12 +52,12 @@ Both are plain links with no key, and leave out the start so the maps app uses t
 
 ## Route
 
-Routes are calculated on HomeSync's own server from prepared road data, loading only the squares each trip needs; see [ADR 0018](../../decisions/0018-calculate-routes-ourselves.md).
-This section depends on the trial in PR 2 passing.
+Routes are calculated on HomeSync's own server from prepared road data, reading only the squares each trip needs; see [ADR 0018](../../decisions/0018-calculate-routes-ourselves.md).
+The trial in PR 2 passed, so this section goes ahead in PR 3.
 
 - The dots never wait for a route: it is requested only on tap, after the map is drawn.
 - A `getRoute(mode)` Server Action accepts only `"driving"` or `"walking"`, and reads both positions from the database.
-- It returns a route (points, metres, seconds and the two positions used) or one of `no-position`, `outside-area`, `no-route` or `unavailable`.
+- It returns a route (points, metres, seconds, how far each person is from the route, and the two positions used) or one of `no-position`, `outside-area`, `too-far` (walks over 40 km in a straight line), `no-route` or `unavailable`.
 - Nothing is stored, and positions are not logged.
 - Driving is selected first.
   Changing the toggle asks again, and a late reply for the other mode is ignored.

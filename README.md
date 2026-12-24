@@ -196,6 +196,18 @@ Three helper scripts are not wired to `pnpm` aliases and are run with `node`:
 
 ---
 
+## Road data
+
+Routes are worked out from our own road data for NSW and the ACT ([ADR 0018](docs/decisions/0018-calculate-routes-ourselves.md)).
+Vercel builds fetch it from private storage; a local build without it works, but has no routes.
+
+To rebuild it with newer roads:
+
+1. Download the New South Wales `.osm.pbf` extract from [Geofabrik](https://download.geofabrik.de/australia-oceania/australia.html).
+2. Run `node --max-old-space-size=12000 scripts/build-road-graph.mjs <extract.osm.pbf> data/roads.bin`.
+3. Upload `data/roads.bin` to the `homesync-roads` store as `roads/nsw-<date>-<start of its SHA-256>.bin`.
+4. Put the new name and SHA-256 in [`scripts/fetch-roads.mjs`](scripts/fetch-roads.mjs).
+
 ## Troubleshooting
 
 **The app cannot reach the database.**
