@@ -88,4 +88,6 @@ export async function deleteRecipe(id: string) {
     .delete(recipes)
     .where(and(eq(recipes.id, id), eq(recipes.householdId, householdId)));
   updateTag(CACHE_TAGS.recipes);
+  // The database has just unlinked any planned meals that used this recipe.
+  updateTag(CACHE_TAGS.mealPlans);
 }
