@@ -65,7 +65,9 @@ function fitAll(
     paddingTopLeft: [48, 72],
     paddingBottomRight: [48, cardHeight + 48],
     maxZoom: points.length === 1 ? 14 : 15,
-    animate: !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+    // Leaflet drops a second fit made while the first is still zooming, which left
+    // a route that arrived quickly partly off the screen.
+    animate: false,
   });
 }
 

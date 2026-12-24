@@ -56,6 +56,10 @@ export function LocationView({
   const moved = Boolean(
     route && result?.ok && ends && hasMoved(result, ends) && hasMoved(route.asked, ends),
   );
+  // Once the page has caught up with the route, any later change is a real move.
+  if (route && result?.ok && ends && hasMoved(route.asked, result) && !hasMoved(result, ends)) {
+    setRoute({ ...route, asked: { from: result.from, to: result.to } });
+  }
   const line = useMemo(
     () => (route && result?.ok ? { mode: route.mode, points: result.points } : null),
     // `mode` never changes without `result` being cleared first.
