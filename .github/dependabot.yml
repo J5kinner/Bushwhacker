@@ -1,0 +1,19 @@
+# One grouped pull request a month, so routine updates do not interrupt feature work.
+# Security fixes are proposed as they appear, once turned on in the repository settings.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: monthly
+    commit-message:
+      prefix: chore
+      include: scope
+    groups:
+      minor-and-patch:
+        applies-to: version-updates
+        update-types: [minor, patch]
+    ignore:
+      # Major upgrades are planned by hand.
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
